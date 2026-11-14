@@ -1,0 +1,54 @@
+name: docs
+
+# Builds the documentation site from README.md and docs/ with MkDocs, and publishes
+# it to GitHub Pages on every push to develop. A pull request builds the site
+# without publishing, so a broken link fails the check.
+
+on:
+  push:
+    branches: [develop]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install mkdocs mkdocs-material mkdocs-callouts
+
+      # The advanced-settings reference is generated from the dataclass that defines
+      # those settings. Regenerating it here and failing on a difference stops the
+      # page and the code from drifting apart.
+      - name: The advanced-settings reference matches src/config/settings.py
+        run: |
+          python tools/gen_advanced_settings_docs.py --out /tmp/advanced-settings.md
+          diff -u docs/ref/advanced-settings.md /tmp/advanced-settings.md
+
+      - run: mkdocs build --strict --site-dir /tmp/site
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: /tmp/site
+
+  deploy:
+    if: github.event_name != 'pull_request'
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

@@ -1,0 +1,287 @@
+# mod-bindcraft
+
+A fork of [BindCraft](https://github.com/martinpacesa/BindCraft) (Pacesa et al.) that adds
+design modes starting from an existing binder, and loss terms that state a property of a
+design beyond "it binds".
+
+<img src="pipeline.png" height="200">
+
+<sup>_Pipeline figure from [BindCraft](https://github.com/martinpacesa/BindCraft)._</sup>
+
+The pipeline itself is BindCraft's: AlphaFold2 hallucination designs a backbone against a
+target, ProteinMPNN writes a sequence for it, AlphaFold2 predicts the result, and PyRosetta
+scores the interface. **Read the [BindCraft wiki](https://github.com/martinpacesa/BindCraft/wiki/De-novo-binder-design-with-BindCraft)
+for how that works and how to choose a target.** This README covers only what differs here.
+
+Everything this fork adds is off by default: a run with the shipped advanced settings and a
+de novo target file does what BindCraft does.
+
+📖 **[Full documentation](https://ben-silke.github.io/mod-bindcraft/)**
+
+## Table of Contents
+
+- [Installation](#install)
+- [Running a design](#run)
+- [What this fork adds](#adds)
+  - [Design modes](#modes)
+  - [Loss terms](#loss)
+  - [ProteinMPNN](#mpnn)
+  - [Reporting](#reporting)
+- [Settings](#settings)
+- [Filtering designs](#filters)
+- [What a run writes](#outputs)
+- [Appendices](#append)
+  - [Known limitations](#limitations)
+  - [Relationship to upstream BindCraft](#upstream)
+  - [Contributing](#contributing)
+  - [Citations](#citations)
+  - [Licence](#licence)
+
+## Installation <a name="install"></a>
+
+mod-bindcraft needs an NVIDIA GPU, and PyRosetta, which is free for academic use and
+licensed for commercial use. 32 GB of GPU memory is comfortable; a large target and a long
+binder can exceed a smaller card.
+
+```bash
+git clone https://github.com/ben-silke/mod-bindcraft [install_folder]
+cd [install_folder]
+bash install_bindcraft.sh --cuda '12.4' --pkg_manager 'conda'
+```
+
+The installer is BindCraft's, with one change: ColabDesign is pinned to the commit
+`src/custom_design/colabdesign` was forked from, rather than taken from its default branch.
+That partial copy patches individual files and inherits the rest through the model class's
+method resolution order, so both halves have to come from one upstream state. It builds a
+conda environment
+named `BindCraft`, installs PyRosetta from `conda.graylab.jhu.edu`, and downloads the
+AlphaFold2 parameters into `params/` (about 5.3 GB).
+
+Pass the CUDA version your driver supports. Left blank, conda picks one, and it picks wrong
+often enough to be worth naming. `--pkg_manager mamba` resolves the environment
+considerably faster than conda.
+
+Check the install found the GPU:
+
+```bash
+conda activate BindCraft
+python -c "import jax; print(jax.devices())"
+```
+
+A CPU-only device list means the CUDA build does not match the driver, and every trajectory
+would run on CPU, which is not viable. The
+[installation guide](docs/intro/install.md) covers running from the ProteinDJ Apptainer
+image instead.
+
+## Running a design <a name="run"></a>
+
+There are two entry points. `bindcraft.py` is BindCraft's original script, unchanged.
+**Everything this fork adds is on `bindcraft_refactored.py`**, which reads the same three
+JSON files:
+
+```bash
+conda activate BindCraft
+python -u ./bindcraft_refactored.py \
+    --settings ./settings_target/PDL1.json \
+    --filters  ./settings_filters/default_filters.json \
+    --advanced ./settings_advanced/default_4stage_multimer.json
+```
+
+| Flag | File | Holds |
+| --- | --- | --- |
+| `--settings` | target | the target PDB, which chains, which hotspots, binder lengths, where to write |
+| `--filters` | filters | one threshold per metric, and which direction passes |
+| `--advanced` | advanced | the design algorithm, iteration counts, loss weights, and every optional term |
+
+All three have shipped defaults, and a settings file only needs the keys it changes.
+[Tutorial part 1](docs/intro/tutorial01.md) walks through the PD-L1 example that ships with
+the repository; `refactored_bindcraft.slurm` submits the same thing to SLURM.
+
+## What this fork adds <a name="adds"></a>
+
+### Design modes <a name="modes"></a>
+
+`design_mode` in the target settings selects one of three. Upstream BindCraft has only the
+first.
+
+| Mode | What it does |
+| --- | --- |
+| `binder` | De novo. The binder starts from a random sequence and nothing is held fixed. |
+| `partial` | Partial hallucination. Named segments of an existing binder are held at their input coordinates and sequence, and the rest is rebuilt. |
+| `binder_redesign` | The whole of an existing binder is redesigned against the target, keeping its fold. |
+
+Partial hallucination adds `binder_chain`, `positions`, `loops` and `order`, plus four keys
+that change the size of what is built:
+
+- `length_adjustments` varies the regions between fixed segments.
+- `terminal_extensions` adds residues beyond the first and last fixed segment, so a peptide
+  can be grown into a folded binder.
+- `mask_rebuilt_region` drops the input coordinates over designable positions, so a rebuild
+  is not templated on what was there.
+- `target_crop_pos` and `target_crop_radius` remove distal target residues from the
+  AlphaFold2 input, which is what makes a large target affordable.
+
+See [design modes](docs/topics/design-modes.md) and
+[run partial hallucination](docs/howto/partial-hallucination.md).
+
+### Loss terms <a name="loss"></a>
+
+BindCraft's hallucination loss says one thing: bind the target. These say something else at
+the same time. Each has a `use_X_loss` switch, a `use_X_metric` twin that records the value
+without steering, and a `weights_X`. All default to off.
+
+| Term | What it measures |
+| --- | --- |
+| `use_surface_hydrophobicity_loss` | Fraction of the binder's surface that is hydrophobic. Validated against PyRosetta on 624 designs: Pearson 0.961, MAE 0.015. |
+| `use_sap_loss` | Spatial aggregation propensity, as a soft maximum over per-residue patch hydrophobicity. |
+| `use_off_epitope_loss` | Share of binder contact landing away from the named epitope. |
+| `use_buried_unsat_loss` | Buried polar atoms with no hydrogen-bond partner. |
+| `use_core_packing_loss` | Under-packed core, as a cavity penalty. |
+| `use_interface_occupancy_loss` | Interstitial-occupancy deficit at the interface. |
+| `use_esm_loss` | Pseudo-log-likelihood of the binder sequence under ESM-2. |
+| `use_clash_repulsion_loss` | Binder against the target volume, on the partial-hallucination path only. |
+| `use_target_exclusion_loss`, `use_target_anchor_loss` | What a target crop deleted: the volume of the removed residues, and the distances to them. |
+
+Two further things are selectable rather than additive:
+
+- `anti_hotspot_residues` names target residues a binder should **not** bind, the
+  counterpart to `target_hotspot_residues`. Naming them is enough; see
+  [steer a binder off a patch](docs/howto/anti-hotspots.md).
+- `loss_objective` chooses which interface confidence score is driven: `iptm` (BindCraft's),
+  `ipsae`, or `actifptm`. All three are recorded whichever one is driven.
+
+[Loss terms](docs/topics/loss-terms.md) says what each one can and cannot do;
+[tune a nudge term](docs/howto/tune-a-nudge-term.md) is the procedure for picking a weight.
+
+### ProteinMPNN <a name="mpnn"></a>
+
+Hallucination shapes the backbone; ProteinMPNN then rewrites roughly two thirds of the
+sequence on it. Two changes follow from that:
+
+- A motif supplied by partial hallucination or redesign is withheld from ProteinMPNN.
+  Before this it was withheld only where its residues happened to fall at the interface.
+  `src/scoring/motif_fidelity.py` measures how much of a motif survived.
+- Charge and ESM-2 biases can be applied to ProteinMPNN's own logits, which is where a
+  composition constraint has to act. See
+  [composition bias](docs/mpnn_composition_bias.md).
+
+### Reporting <a name="reporting"></a>
+
+Every run prints a provenance block before any design work: the engine root, its git HEAD,
+whether the tree is dirty, and for each of the twelve functions that shape a design, whether
+it comes from this repository's partial copy of ColabDesign or from the installed package.
+`src/custom_design/colabdesign` holds only the files this repository patches and inherits
+the rest through the model class's method resolution order, so nothing in the tree on disk
+shows that split.
+
+`trajectory_stats.csv` gains columns for all three interface objectives, the ESM-2
+likelihood, the hydrophobicity terms, the anti-hotspot occupancy and the steric terms. Each
+is recorded at any weight, so a monitor-only run keeps the value.
+
+## Settings <a name="settings"></a>
+
+`AdvancedSettings` declares 186 keys; `settings_advanced/default_4stage_multimer.json` sets
+the 64 that reproduce stock BindCraft, and the rest take their defaults. Every one is listed
+with its type, default and purpose in the
+[advanced settings reference](docs/ref/advanced-settings.md), which is generated from the
+dataclass and checked against it in CI. The target settings are in the
+[target settings reference](docs/ref/target-settings.md).
+
+## Filtering designs <a name="filters"></a>
+
+`settings_filters/` ships five sets, from `default_filters.json` (BindCraft's own
+thresholds) to `no_filters.json` (everything accepted). A filter key that names no column of
+the design table is now rejected when the run starts, rather than silently never firing.
+
+Two of the PyRosetta metrics do not support a tight threshold: `dG` has an intraclass
+correlation of 0.033 across repeated scoring of the same design, and
+`ShapeComplementarity` 0.398 once FastRelax runs. See
+[scoring and filters](docs/topics/scoring-and-filters.md).
+
+## What a run writes <a name="outputs"></a>
+
+Everything goes under `design_path`: `Accepted/`, `Trajectory/`, `MPNN/` and `Rejected/`,
+plus `trajectory_stats.csv`, `mpnn_design_stats.csv` and `final_design_stats.csv`. One
+design exists under several of those paths, so counting files is not counting designs.
+Every column is listed in [output columns](docs/ref/output-columns.md).
+
+A run pointed at an existing `design_path` skips trajectories it already has and continues,
+which is what makes a preempted job safe to requeue.
+
+## Appendices <a name="append"></a>
+
+### Known limitations <a name="limitations"></a>
+
+- Settings do not transfer between targets. Iteration counts, weights and filter thresholds
+  often need adjusting, and site selection matters more than any of them.
+- AlphaFold2 designs hydrophobic interfaces better than hydrophilic ones.
+- Trajectories sometimes come out deformed. This is normal for AF2 multimer design and such
+  trajectories are detected and discarded.
+- i-pTM ranks designs by confidence that they bind at all, not by affinity. Screen more
+  designs rather than ranking harder.
+- The added loss terms are measured on a small number of targets. Each page in
+  [the documentation](https://ben-silke.github.io/mod-bindcraft/) states what was measured
+  and what was not.
+
+### Relationship to upstream BindCraft <a name="upstream"></a>
+
+This is a fork, not a rewrite. `bindcraft.py` and `functions/` are BindCraft's original
+implementation, kept unchanged so a run on that entry point reproduces upstream, and
+`tests/unit/test_refactor_parity.py` compares the two implementations function by function
+and fails on a shared function that has neither a parity test nor a recorded reason for not
+having one.
+
+Changes that would belong upstream are not being carried there: this fork exists to try
+things BindCraft does not do. For the pipeline, the target-selection advice and the
+troubleshooting, use
+[upstream's wiki](https://github.com/martinpacesa/BindCraft/wiki/De-novo-binder-design-with-BindCraft).
+
+### Contributing <a name="contributing"></a>
+
+Pull requests target `develop`. `ruff`, the unit suites and the documentation build run on
+every one. See [CONTRIBUTING.md](CONTRIBUTING.md).
+
+### Citations <a name="citations"></a>
+
+If you use this software, cite BindCraft. If you use the partial design methods this fork
+adds, cite those as well; `CITATION.cff` carries both references.
+
+BindCraft - Pacesa, M., Nickel, L., Schellhaas, C. et al. One-shot design of functional
+protein binders with BindCraft. Nature 646, 483-492 (2025).
+https://doi.org/10.1038/s41586-025-09429-6
+
+AlphaFold2 - Jumper, J., Evans, R., Pritzel, A. et al. Highly accurate protein structure
+prediction with AlphaFold. Nature 596, 583-589 (2021).
+https://doi.org/10.1038/s41586-021-03819-2
+
+ColabDesign - Ovchinnikov, S. et al. ColabDesign.
+https://github.com/sokrypton/ColabDesign
+
+ESM-2 - Lin, Z., Akin, H., Rao, R. et al. Evolutionary-scale prediction of atomic-level
+protein structure with a language model. Science 379, 1123-1130 (2023).
+https://doi.org/10.1126/science.ade2574
+
+ipSAE - Dunbrack, R. ipSAE: scoring pairwise protein-protein interactions in AlphaFold
+models. bioRxiv 2025.02.10.637595 (2025).
+https://doi.org/10.1101/2025.02.10.637595
+
+ProteinMPNN - Dauparas, J., Anishchenko, I., Bennett, N. et al. Robust deep learning-based
+protein sequence design using ProteinMPNN. Science 378, 49-56 (2022).
+https://doi.org/10.1126/science.add2187
+
+PyRosetta - Chaudhury, S., Lyskov, S., Gray, J.J. PyRosetta: a script-based interface for
+implementing molecular modeling algorithms using Rosetta. Bioinformatics 26, 689-691 (2010).
+https://doi.org/10.1093/bioinformatics/btq007
+
+Spatial aggregation propensity - Chennamsetty, N., Voynov, V., Kayser, V. et al. Design of
+therapeutic proteins with enhanced stability. PNAS 106, 11937-11942 (2009).
+https://doi.org/10.1073/pnas.0904191106
+
+`src/custom_design/colabdesign/NOTICE` records what each vendored subdirectory is and under
+what terms.
+
+### Licence <a name="licence"></a>
+
+MIT, inherited from BindCraft, with a copyright line for this fork's authors alongside the
+upstream one. See [LICENSE](https://github.com/ben-silke/mod-bindcraft/blob/develop/LICENSE). PyRosetta and the AlphaFold2 parameters carry their
+own terms.

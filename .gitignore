@@ -1,0 +1,39 @@
+inputs/
+outputs/
+logs/
+params/
+scripts/
+
+__pycache__/
+*.pyc
+.DS_STORE
+.DS_Store
+
+/boltz-main
+
+# Scheduler output. A job writes these into the working directory, so an
+# untargeted `git add` sweeps them in -- which is how a set of them, together
+# with the HPC quota reports below, reached this repository once already.
+*.err
+*.out
+*.log
+
+# Cluster bookkeeping: quota and expiry reports, qstat dumps, qdel lists. These
+# carry a username, a project code and the paths of unrelated work, and nothing
+# here reads them.
+warnings.json
+expiry.json
+runs.txt
+running.sh
+env_tree.txt
+
+# Build and tool output.
+build/
+site/
+bindcraft_jax_cache/
+.pytest_cache/
+.ruff_cache/
+.claude/
+wheelhouse/
+packages/
+*.egg-info/

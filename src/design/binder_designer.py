@@ -1,0 +1,1589 @@
+"""Main BindCraft orchestrator - coordinates the complete pipeline"""
+
+import copy
+import gc
+import os
+import shutil
+import time
+from typing import Any
+
+import numpy as np
+import pandas as pd
+import pyrosetta as pr
+from Bio.PDB import PDBParser
+
+from src.config.settings import DESIGN_MODES, TrajectorySettings
+
+from ..analysis import SequenceAnalyzer, StructureAnalyzer
+from ..scoring import FilterEngine, RosettaScorer
+from ..utils import DataFrameManager, FileManager, SystemValidator, phase_timer
+from .mpnn_optimizer import MPNNOptimizer
+from .prediction import PredictionEngine
+from .seed_pool import SeedPool
+from .trajectory_generator import TrajectoryGenerator
+
+
+class BinderDesigner:
+    """Main orchestrator for the BindCraft binder design pipeline"""
+
+    #: Consecutive trajectories that may fail during metrics, scoring or MPNN before the
+    #: run is abandoned. High enough that a campaign is not ended by a run of awkward
+    #: structures -- a filter-failing trajectory does not count, only one that raised --
+    #: and low enough that a systematic fault does not consume an allocation.
+    MAX_CONSECUTIVE_PROCESSING_FAILURES = 20
+
+    def __init__(self, settings_manager, design_paths, file_paths, binding_mode='binder'):
+        """
+        Initialize BindCraft designer
+
+        Args:
+            settings_manager: SettingsManager object
+            design_paths: DesignPaths object
+            binding_mode: One of 'binder' (de novo), 'partial' (partial
+                hallucination) or 'binder_redesign'. Defaults to 'binder'.
+        """
+        self.settings = settings_manager
+        self.paths = design_paths
+        self.file_paths = file_paths
+        self.binding_mode = binding_mode
+
+        print(f"Binding mode set to: {self.binding_mode}")
+
+        # Initialize components
+        self.trajectory_gen = TrajectoryGenerator(
+            self.settings.advanced,
+            self.paths
+        )
+        self.mpnn_opt = MPNNOptimizer(
+            self.settings.advanced,
+            self.paths
+        )
+        self.predictor = PredictionEngine(
+            self.settings.advanced,
+            self.paths
+        )
+        self.scorer = RosettaScorer(self.settings.advanced)
+        self.filter_engine = None  # Initialize after CSV creation
+
+        # CSV paths
+        self.trajectory_csv = os.path.join(self.settings.target.design_path, 'trajectory_stats.csv')
+        self.mpnn_csv = os.path.join(self.settings.target.design_path, 'mpnn_design_stats.csv')
+        self.final_csv = os.path.join(self.settings.target.design_path, 'final_design_stats.csv')
+        self.failure_csv = os.path.join(self.settings.target.design_path, 'failure_csv.csv')
+        self.starting_csv = os.path.join(self.settings.target.design_path, 'starting.csv')
+
+        # Get AF2 model configuration
+        self.design_models, self.prediction_models, self.multimer_validation = \
+            self.settings.get_af2_models()
+
+        # Labels for dataframes
+        self.trajectory_labels, self.design_labels, self.final_labels = \
+            DataFrameManager.generate_dataframe_labels()
+
+        # Warm-start pool. Empty seed_sequences_fasta leaves the stock random start.
+        self.seed_pool = None
+        if getattr(self.settings.advanced, 'seed_sequences_fasta', ''):
+            self.seed_pool = SeedPool(
+                self.settings.advanced.seed_sequences_fasta,
+                slice_index=getattr(self.settings.advanced, 'seed_pool_slice_index', 0),
+                slice_count=getattr(self.settings.advanced, 'seed_pool_slice_count', 1))
+            self.seed_assignments_csv = os.path.join(
+                self.settings.target.design_path, 'seed_assignments.csv')
+            print(f"Warm start: {self.seed_pool.describe()}")
+
+        # Draws the seed and binder length of each trajectory when run_seed is set,
+        # and nothing else, so two runs given the same value stay in step.
+        self._trajectory_rng = None
+
+        # Counters
+        self.trajectory_n = 1
+        self.accepted_designs = 0
+        self.script_start_time = None
+        # Trajectories that raised during metrics/scoring/MPNN since the last one that
+        # did not. See the handler in _process_trajectory.
+        self._processing_failures = 0
+
+    def _seed_run_rng(self) -> None:
+        """Make a run's sequence of trajectory seeds and lengths reproducible.
+
+        Each trajectory draws its seed and its binder length from numpy's global
+        generator, which is unseeded, so two runs of the same settings design
+        different binders. That is what a design campaign wants and what an A/B
+        comparison cannot have: arms that differ in their seeds differ in how hard
+        each trajectory is, and the difference swamps whatever the arms were meant
+        to be testing.
+
+        The `run_seed` setting builds a generator used for nothing but these draws,
+        so every arm given the same value draws the same trajectories in the same
+        order while still varying from one trajectory to the next. Null, and
+        nothing changes. BINDCRAFT_RUN_SEED does the same for a run launched
+        directly; the setting wins, because an exported variable does not survive
+        SLURM, Nextflow and apptainer, which is how an earlier A/B ended up with
+        unmatched arms.
+
+        The generator is private on purpose. Seeding numpy's global generator
+        instead matches only the first trajectory: the rest of the engine draws
+        from that generator too, at a rate that depends on how each trajectory
+        goes, so two arms fall out of step as soon as they diverge. A cache A/B
+        seeded that way drew batch_0_l88_s403353 in both arms and different
+        trajectories thereafter.
+
+        This is not BINDCRAFT_FIXED_SEED, which pins every trajectory of a run to
+        one seed and makes them all identical.
+        """
+        run_seed = self._resolve_run_seed()
+        if run_seed is None:
+            return
+        self._trajectory_rng = np.random.RandomState(run_seed % (2 ** 32))
+        print(f"Run seed: {run_seed} (trajectory seeds and lengths are reproducible)")
+
+    def _resolve_run_seed(self) -> int | None:
+        """The run seed as an integer, or None when the run is not seeded.
+
+        The setting wins over ``BINDCRAFT_RUN_SEED``, because an exported variable does
+        not survive SLURM, Nextflow and apptainer, which is how an earlier A/B ended up
+        with unmatched arms.
+
+        Resolved here rather than at each use site so that ``0`` means the seed zero.
+        Both sites read ``advanced.run_seed or os.environ.get(...)``, and 0 is falsy, so
+        ``"run_seed": 0`` fell through to the environment and then to no seeding at all
+        -- an explicit request for a reproducible run that produced an unseeded one,
+        with the usual confirmation line absent and nothing else to show it.
+        """
+        seed = self.settings.advanced.run_seed
+        if seed is None:
+            seed = os.environ.get("BINDCRAFT_RUN_SEED")
+        if seed is None or seed == "":
+            return None
+        return int(seed)
+
+    def _rosetta_seed_flags(self) -> str:
+        """``-run:constant_seed -run:jran N`` when the run is seeded, else nothing.
+
+        An unseeded campaign keeps Rosetta's clock seeding, which is what wanting
+        different designs from the same settings means. A run given ``run_seed`` or
+        ``BINDCRAFT_RUN_SEED`` is asking for the opposite, and scoring is the last
+        unpinned generator in it.
+
+        ``jran`` takes a positive 31-bit integer, so the run seed is folded into that
+        range rather than passed through.
+        """
+        run_seed = self._resolve_run_seed()
+        if run_seed is None:
+            return ""
+        jran = run_seed % (2 ** 31 - 1) or 1
+        print(f"Rosetta seeded with -run:jran {jran} (scoring is reproducible)")
+        return f' -run:constant_seed -run:jran {jran}'
+
+    def run(self) -> None:
+        """Run the complete BindCraft pipeline"""
+        self._seed_run_rng()
+        with phase_timer.phase("engine_init"):
+            self._initialize_pipeline()
+        self._run_design_loop()
+        self._finalize_pipeline()
+
+    def _initialize_pipeline(self) -> None:
+        """Initialize pipeline: create CSVs, initialize PyRosetta"""
+
+        print(
+            f"Running binder design for target {os.path.basename(self.settings.target.design_path)}"
+        )
+        print(f"Design settings used: {self.settings.advanced.design_algorithm}")
+
+        # Create dataframes
+        DataFrameManager.create_dataframe(self.trajectory_csv, self.trajectory_labels)
+        DataFrameManager.create_dataframe(self.mpnn_csv, self.design_labels)
+        DataFrameManager.create_dataframe(self.final_csv, self.final_labels)
+        DataFrameManager.generate_filter_pass_csv(self.failure_csv, self.file_paths['filters'])
+
+        # Initialize filter engine
+        self.filter_engine = FilterEngine(self.settings.filters, self.failure_csv)
+        self.filter_engine.validate_filter_labels(self.design_labels)
+
+        # Initialize PyRosetta
+        #
+        # Seeded when the run is. FastRelax and InterfaceAnalyzerMover's packstat are
+        # both stochastic, and Rosetta draws from its own global generator, which it
+        # otherwise seeds from the clock. That does not only add noise to the reported
+        # dG / sc / packstat / BUNS columns: the relaxed structure feeds
+        # score_interface, whose interface residues become ProteinMPNN's fix_pos when
+        # mpnn_fix_interface is set, so an unseeded Rosetta changes which residues
+        # MPNN is allowed to redesign. tools/nudge_term_reference.py already pins it
+        # this way for the reference measurements.
+        pr.init(
+            f'-ignore_unrecognized_res -ignore_zero_occupancy -mute all '
+            f'-holes:dalphaball {self.settings.advanced.dalphaball_path} '
+            f'-corrections::beta_nov16 true -relax:default_repeats 1'
+            f'{self._rosetta_seed_flags()}'
+        )
+
+        self.script_start_time = time.time()
+
+        self._check_model()
+
+        if self.settings.advanced.save_starting_stats:
+            self._save_starting_stats()
+
+    def _run_design_loop(self) -> None:
+        """Main design loop"""
+        last_state = None
+        while True:
+            # Check termination conditions
+            if self._check_termination_conditions():
+                break
+
+            # Report the loop's own state, but ONLY when it changes. A line per
+            # iteration would make a loop that is spinning without achieving
+            # anything look busy to any watchdog reading the log, which is the
+            # opposite of what is wanted: a stuck loop should be SILENT so that a
+            # quiet log is unambiguous. Printing on change gives observability
+            # while it progresses and silence when it does not.
+            state = (self.trajectory_n, self.accepted_designs)
+            if state != last_state:
+                print(f"Design loop: trajectory {self.trajectory_n}, "
+                      f"accepted {self.accepted_designs}/"
+                      f"{self.settings.target.number_of_final_designs}", flush=True)
+                last_state = state
+
+            # Run one trajectory iteration
+            self._run_trajectory_iteration()
+
+            # Increment counter and cleanup
+            self.trajectory_n += 1
+            gc.collect()
+
+    def _check_termination_conditions(self) -> bool:
+        """Check if we should stop the design loop"""
+        # Check if we have enough designs
+        final_designs_reached = SystemValidator.check_accepted_designs(
+            self.paths,
+            self.mpnn_csv,
+            self.final_labels,
+            self.final_csv,
+            self.settings.advanced,
+            self.settings.target,
+            self.design_labels
+        )
+
+        if final_designs_reached:
+            print("Target number of designs reached!")
+            return True
+
+        # Check if max trajectories reached
+        max_trajectories_reached = SystemValidator.check_n_trajectories(
+            self.paths,
+            self.settings.advanced.max_trajectories
+        )
+
+        if max_trajectories_reached:
+            return True
+
+        # Check acceptance rate if monitoring enabled
+        return bool(
+            self.trajectory_n >= self.settings.advanced.start_monitoring
+            and self.settings.advanced.enable_rejection_check
+            and not SystemValidator.check_acceptance_rate(
+                self.trajectory_n,
+                self.accepted_designs,
+                self.settings.advanced.start_monitoring,
+                self.settings.advanced.acceptance_rate,
+            )
+        )
+
+    def _run_trajectory_iteration(self) -> None:
+        """Run one complete trajectory iteration"""
+        # Generate design parameters
+        rng = self._trajectory_rng if self._trajectory_rng is not None else np.random
+        seed = int(
+            os.environ.get("BINDCRAFT_FIXED_SEED")
+            or rng.randint(0, high=999999, size=1, dtype=int)[0]
+        )
+        samples = np.arange(
+            min(self.settings.target.lengths),
+            max(self.settings.target.lengths) + 1
+        )
+        length = rng.choice(samples)
+        helicity_value = SystemValidator.load_helicity(self.settings.advanced, rng)
+
+        # A seeded trajectory takes its length from the seed rather than from the sampled
+        # design_length, because the starting sequence has to fit the binder it initialises.
+        seed_sequence = seed_sequence_id = None
+        if self.seed_pool is not None:
+            seed_sequence_id, seed_sequence = self.seed_pool.for_trajectory(self.trajectory_n)
+            length = len(seed_sequence)
+
+        # Generate design name
+        design_name = f"{self.settings.target.binder_name}_l{length}_s{seed}"
+
+        # Check if trajectory already exists
+        if FileManager.check_trajectory_exists(design_name, self.paths):
+            return
+
+        print(f"Starting trajectory: {design_name}")
+
+        # Generate trajectory
+        trajectory_start_time = time.time()
+        trajectory_settings_dict = {
+                'design_name': design_name,
+                'starting_pdb': self.settings.target.starting_pdb,
+                'chain': self.settings.target.chains,
+                'target_hotspot_residues': self.settings.target.target_hotspot_residues,
+                'anti_hotspot_residues': getattr(self.settings.target, 'anti_hotspot_residues', ''),
+                'length': length,
+                'seed': seed,
+                'helicity_value': helicity_value,
+                'design_models': self.design_models,
+                'failure_csv': self.failure_csv
+        }
+        if self.binding_mode == 'partial':
+            trajectory_settings_dict.update({
+                'loops': self.settings.target.loops,
+                'order': self.settings.target.order,
+                'positions': self.settings.target.positions,
+                'binder_chain': self.settings.target.binder_chain,
+                'target_fixed_positions': self.settings.target.target_fixed_positions,
+                # Resolved here rather than in TrajectorySettings.__post_init__, which
+                # has no access to the run generator and would draw these from numpy's
+                # global one -- leaving the binder's shape outside everything run_seed
+                # makes reproducible.
+                'length_adjustments': TrajectorySettings.resolve_adjustments(
+                    getattr(self.settings.target, 'length_adjustments', None), rng),
+                'terminal_extensions': TrajectorySettings.resolve_adjustments(
+                    getattr(self.settings.target, 'terminal_extensions', None), rng),
+                'mask_rebuilt_region': getattr(self.settings.target, 'mask_rebuilt_region', False),
+                # This dict is an explicit key list, not a copy of the target settings: a field
+                # added to TargetSettings and read off trajectory_settings is None here unless it
+                # is named, and the run then proceeds with the feature silently off.
+                'target_crop_pos': getattr(self.settings.target, 'target_crop_pos', None),
+                'target_crop_radius': getattr(self.settings.target, 'target_crop_radius', None),
+            })
+        elif self.binding_mode == 'binder_redesign':
+            trajectory_settings_dict.update({
+                'binder_chain': self.settings.target.binder_chain,
+                'positions': self.settings.target.positions,
+            })
+
+        trajectory_settings = TrajectorySettings(**trajectory_settings_dict)
+        print(f"Binding Mode - {self.binding_mode}")
+        if self.binding_mode == 'partial':
+            trajectory = self.trajectory_gen.generate_partial_hallucination_trajectory(
+                trajectory_settings=trajectory_settings,
+                # partial_settings=partial_settings,
+                design_name=design_name,
+                starting_pdb=self.settings.target.starting_pdb,
+                chain=self.settings.target.chains,
+                target_hotspot_residues=self.settings.target.target_hotspot_residues,
+                length=length,
+                seed=seed,
+                helicity_value=helicity_value,
+                design_models=self.design_models,
+                failure_csv=self.failure_csv,
+            )
+
+        elif self.binding_mode == 'binder_redesign':
+            trajectory = self.trajectory_gen.generate_binder_redesign_trajectory(
+                trajectory_settings=trajectory_settings,
+                design_name=design_name,
+                starting_pdb=self.settings.target.starting_pdb,
+                chain=self.settings.target.chains,
+                target_hotspot_residues=self.settings.target.target_hotspot_residues,
+                length=length,
+                seed=seed,
+                helicity_value=helicity_value,
+                design_models=self.design_models,
+                failure_csv=self.failure_csv,
+                binder_chain=self.settings.target.binder_chain
+            )
+
+        elif self.binding_mode == 'binder':
+            trajectory = self.trajectory_gen.generate_trajectory(
+                trajectory_settings=trajectory_settings,
+                design_name=design_name,
+                starting_pdb=self.settings.target.starting_pdb,
+                chain=self.settings.target.chains,
+                target_hotspot_residues=self.settings.target.target_hotspot_residues,
+                length=length,
+                seed=seed,
+                helicity_value=helicity_value,
+                design_models=self.design_models,
+                failure_csv=self.failure_csv,
+                seed_sequence=seed_sequence,
+                seed_sequence_id=seed_sequence_id
+            )
+            if seed_sequence is not None:
+                self._record_seed_assignment(design_name, seed_sequence_id, seed_sequence)
+
+        else:
+            raise ValueError(
+                f"binding_mode must be one of {DESIGN_MODES}, got {self.binding_mode!r}"
+            )
+
+        trajectory_time = time.time() - trajectory_start_time
+        phase_timer.record("trajectory", trajectory_time, self.trajectory_n, design_name)
+        trajectory_time_text = self._format_time(trajectory_time)
+        print(f"Trajectory took: {trajectory_time_text}\n")
+
+        # Check if trajectory terminated early
+        if trajectory.aux["log"]["terminate"] != "":
+            return
+
+        length = self._designed_binder_length(trajectory, length)
+
+        # Process trajectory
+        self._process_trajectory(
+            design_name, trajectory, length, seed, helicity_value, trajectory_time_text
+        )
+
+    def _record_seed_assignment(self, design_name, seed_id, sequence) -> None:
+        """Append which seed started this trajectory.
+
+        Written as its own file rather than as a column on trajectory_stats.csv, because
+        the downstream pipeline parses that table and the design name format by position.
+        """
+        new = not os.path.exists(self.seed_assignments_csv)
+        with open(self.seed_assignments_csv, 'a') as f:
+            if new:
+                f.write("trajectory_n,design_name,seed_id,seed_len,seed_sequence\n")
+            f.write(f"{self.trajectory_n},{design_name},{seed_id},{len(sequence)},{sequence}\n")
+
+    def _process_trajectory(
+        self,
+        design_name: str,
+        trajectory: Any,
+        length: int,
+        seed: int,
+        helicity_value: float,
+        trajectory_time_text: str
+    ) -> None:
+        """Process a successful trajectory"""
+        trajectory_pdb = os.path.join(self.paths["Trajectory"], f"{design_name}.pdb")
+        trajectory_relaxed = os.path.join(self.paths["Trajectory/Relaxed"], f"{design_name}.pdb")
+
+        print(f'{trajectory_pdb=}')
+        print(f'{trajectory_relaxed=}')
+
+        # Relax trajectory
+        with phase_timer.phase("relax_trajectory", self.trajectory_n, design_name):
+            self.scorer.relax_structure(trajectory_pdb, trajectory_relaxed)
+
+        binder_chain = "B"
+
+        # Calculate metrics
+        failed = False
+        try:
+            trajectory_metrics = self._calculate_trajectory_metrics(
+                trajectory, trajectory_pdb, trajectory_relaxed, binder_chain, length
+            )
+
+            # Save trajectory statistics. The return value is the row in column order;
+            # nothing reads it any more, so it is not bound. See below.
+            self._save_trajectory_statistics(
+                design_name, trajectory_metrics, length, seed,
+                helicity_value, trajectory_time_text
+            )
+
+            # Check if we should proceed with MPNN. This is the only gate between a
+            # scored trajectory and ProteinMPNN, and it is the one upstream applies
+            # too -- bindcraft.py does exactly this and then goes straight to MPNN.
+            #
+            # A second gate used to sit here, checking the trajectory against the
+            # design filters "before running expensive MPNN". It never rejected
+            # anything and could not: check_filters looks each filter key up in a dict
+            # built from the labels it is handed, which here were the TRAJECTORY
+            # labels, while validate_filter_labels has already required every filter
+            # key to name a DESIGN column. The two sets are disjoint -- `Average_pLDDT`
+            # and `MPNN_score` against bare `pLDDT` and `dG` -- so every lookup missed
+            # and every trajectory passed. On the shipped default_filters.json: 218
+            # filters, 54 with a real threshold, 0 of 218 naming a trajectory column.
+            #
+            # It was removed rather than repaired. Making the lookups match would apply
+            # thresholds calibrated on the relaxed AF2 re-prediction of an MPNN
+            # sequence to a hallucinated backbone carrying its hallucinated sequence,
+            # which are different quantities. Replayed against the three trajectories
+            # of the 2026-10-30 smoke run, it rejected 3 of 3: all on pLDDT < 0.8,
+            # though plddt_gate_final deliberately passes 0.70, and all on
+            # Surface_Hydrophobicity > 0.35 at 0.46-0.49, a property ProteinMPNN is
+            # about to rewrite a median 63.4% of the residues to fix. It would also
+            # have discarded the trajectory that plddt_gate_fallback_margin had just
+            # rescued at 0.73, which is the case that feature exists to keep.
+            #
+            # A pre-MPNN gate is still a reasonable idea; reusing the design
+            # thresholds for it is not. It would need its own cutoffs, calibrated by
+            # joining banked trajectory_stats.csv against which trajectories went on
+            # to yield accepted designs.
+            if not trajectory_metrics['interface_residues']:
+                print(f"No interface residues found for {design_name}, skipping MPNN optimization")
+                return
+
+            # Run MPNN optimization
+            if self.settings.advanced.enable_mpnn:
+                self._run_mpnn_optimization(
+                    design_name, trajectory_pdb, trajectory_relaxed,
+                    trajectory_metrics, length, binder_chain,
+                    self._motif_positions(trajectory, binder_chain),
+                    seed=seed
+                )
+            else:
+                # Try to accept trajectory directly if it passes full design filters
+                trajectory_accepted = self._evaluate_trajectory_as_design(
+                    design_name, trajectory_pdb, trajectory_relaxed,
+                    trajectory_metrics, length, binder_chain, seed=seed
+                )
+
+                if trajectory_accepted:
+                    print(f"Trajectory {design_name} accepted")
+                    self.accepted_designs += 1
+
+        except Exception as e:
+            failed = True
+            import traceback
+            print(f"Error calculating trajectory metrics for {design_name}: {e}")
+            traceback.print_exc()
+            self._processing_failures += 1
+            # One trajectory may fail on its own oddities -- a PDB Rosetta will not
+            # score, a degenerate interface -- and a batch should survive that, which is
+            # why this is caught at all. A run of them in a row is not that: it is one
+            # fault hit repeatedly, and swallowing it meant the design loop kept drawing
+            # trajectories that could never be scored. With max_trajectories unset and
+            # enable_rejection_check off, which are the defaults, neither termination
+            # check can ever be satisfied, so the run held a GPU and printed tracebacks
+            # indefinitely and still exited 0. check_n_trajectories guards the
+            # equivalent case for rejected trajectories; this is the same failure
+            # reached through an exception instead of a gate.
+            if self._processing_failures >= self.MAX_CONSECUTIVE_PROCESSING_FAILURES:
+                raise RuntimeError(
+                    f"{self._processing_failures} trajectories in a row failed during "
+                    f"metrics, scoring or MPNN; the last was {design_name}. This is a "
+                    f"fault in the run rather than in a trajectory -- see the "
+                    f"tracebacks above -- and continuing would spend the rest of the "
+                    f"allocation producing nothing."
+                ) from e
+        finally:
+            # A `finally`, because the block above returns early when the trajectory has
+            # no interface residues, and a return inside `try` skips whatever follows
+            # the handler. The cleanup below therefore ran only for a trajectory that
+            # reached MPNN, leaving that one's unrelaxed PDB on disk although
+            # remove_unrelaxed_trajectory had asked for it to go. One exit rather than
+            # the two there used to be, so this leaked rarely -- not for most
+            # trajectories, which an earlier version of this comment claimed.
+            #
+            # An early return is a normal outcome rather than a fault, so it clears the
+            # consecutive-failure counter exactly as a complete pass does. `failed`
+            # distinguishes the two, which neither `else` nor sys.exc_info() can do
+            # here: `else` does not run on an early return, and the counter has to be
+            # cleared on one.
+            if not failed:
+                self._processing_failures = 0
+            if (self.settings.advanced.remove_unrelaxed_trajectory
+                    and os.path.exists(trajectory_pdb)):
+                os.remove(trajectory_pdb)
+
+    def _calculate_trajectory_metrics(
+        self,
+        trajectory: Any,
+        trajectory_pdb: str,
+        trajectory_relaxed: str,
+        binder_chain: str,
+        length: int
+    ) -> dict[str, Any]:
+        """Calculate all metrics for a trajectory"""
+        # Get AF2 metrics
+        trajectory_metrics = copy.deepcopy(trajectory._tmp["best"]["aux"]["log"])
+        trajectory_metrics = {
+            k: round(v, 2) if isinstance(v, float) else v
+            for k, v in trajectory_metrics.items()
+        }
+
+        # Calculate clashes
+        num_clashes_trajectory = StructureAnalyzer.calculate_clash_score(trajectory_pdb)
+        num_clashes_relaxed = StructureAnalyzer.calculate_clash_score(trajectory_relaxed)
+
+        # Secondary structure
+        (trajectory_alpha, trajectory_beta, trajectory_loops,
+         trajectory_alpha_interface, trajectory_beta_interface, trajectory_loops_interface,
+         trajectory_i_plddt, trajectory_ss_plddt) = StructureAnalyzer.calc_ss_percentage(
+            trajectory_pdb, self.settings.advanced, binder_chain
+        )
+
+        # Interface scores
+        (trajectory_interface_scores, trajectory_interface_AA,
+         trajectory_interface_residues) = self.scorer.score_interface(
+            trajectory_relaxed, binder_chain
+        )
+
+        # Anti-hotspot occupancy of the relaxed trajectory, from heavy-atom
+        # distances rather than the distogram the loss term acts on. The spec is
+        # written against the input PDB, whose numbering the trajectory does not
+        # carry, so the input is passed as the reference.
+        (anti_hotspot_nres, anti_hotspot_fraction) = StructureAnalyzer.anti_hotspot_occupancy(
+            trajectory_relaxed,
+            getattr(self.settings.target, 'anti_hotspot_residues', ''),
+            target_chains=self.settings.target.chains,
+            binder_chain=binder_chain,
+            reference_pdb=self.settings.target.starting_pdb
+        )
+
+        # Sequence
+        trajectory_sequence = trajectory.get_seq(get_best=True)[0]
+
+        # Analyze sequence
+        traj_seq_notes = SequenceAnalyzer.validate_design_sequence(
+            trajectory_sequence,
+            num_clashes_relaxed,
+            self.settings.advanced
+        )
+
+        # Target RMSD
+        print(f'{self.settings.target.starting_pdb=}')
+        print(f'{self.settings.target.chains=}')
+        trajectory_target_rmsd = StructureAnalyzer.target_pdb_rmsd(
+            trajectory_pdb,
+            self.settings.target.starting_pdb,
+            self.settings.target.chains
+        )
+
+        return {
+            'af2_metrics': trajectory_metrics,
+            'num_clashes_trajectory': num_clashes_trajectory,
+            'num_clashes_relaxed': num_clashes_relaxed,
+            'alpha': trajectory_alpha,
+            'beta': trajectory_beta,
+            'loops': trajectory_loops,
+            'alpha_interface': trajectory_alpha_interface,
+            'beta_interface': trajectory_beta_interface,
+            'loops_interface': trajectory_loops_interface,
+            'i_plddt': trajectory_i_plddt,
+            'ss_plddt': trajectory_ss_plddt,
+            'interface_scores': trajectory_interface_scores,
+            'interface_AA': trajectory_interface_AA,
+            'interface_residues': trajectory_interface_residues,
+            'sequence': trajectory_sequence,
+            'seq_notes': traj_seq_notes,
+            'target_rmsd': trajectory_target_rmsd,
+            'anti_hotspot_nres': anti_hotspot_nres,
+            'anti_hotspot_fraction': anti_hotspot_fraction,
+            # Read off the live log rather than af2_metrics, which is a deepcopy of
+            # _tmp["best"]["aux"]["log"] -- the snapshot of the best iteration, taken
+            # before the gates ran, so it never carries this key.
+            'plddt_tier': trajectory.aux["log"].get("plddt_tier", "standard"),
+        }
+
+    def _save_trajectory_statistics(
+        self,
+        design_name: str,
+        metrics: dict[str, Any],
+        length: int,
+        seed: int,
+        helicity_value: float,
+        trajectory_time_text: str
+    ) -> list[Any]:
+        """Save trajectory statistics to CSV and return trajectory data"""
+        settings_file = os.path.basename(self.settings.target.design_path)
+        filters_file = "filters"  # Would need to track this
+        advanced_file = self.settings.advanced.design_algorithm
+
+        af2 = metrics['af2_metrics']
+        iface = metrics['interface_scores']
+
+        # Keyed by column name, not by position: DataFrameManager.insert_row
+        # orders these against the CSV header and raises if the two disagree.
+        # Adding a column is therefore one edit in the label list plus one
+        # entry here, and getting it wrong fails loudly instead of silently
+        # shifting every value after the insertion point.
+        trajectory_row = {
+            'Design': design_name,
+            'Protocol': self.settings.advanced.design_algorithm,
+            'Length': length,
+            'Seed': seed,
+            'Helicity': helicity_value,
+            'Target_Hotspot': self.settings.target.target_hotspot_residues,
+            'Sequence': metrics['sequence'],
+            'InterfaceResidues': metrics['interface_residues'],
+            'pLDDT': af2['plddt'],
+            'pTM': af2['ptm'],
+            'i_pTM': af2['i_ptm'],
+            'pAE': af2['pae'],
+            'i_pAE': af2['i_pae'],
+            'i_pLDDT': metrics['i_plddt'],
+            'ss_pLDDT': metrics['ss_plddt'],
+            'Unrelaxed_Clashes': metrics['num_clashes_trajectory'],
+            'Relaxed_Clashes': metrics['num_clashes_relaxed'],
+            'Binder_Energy_Score': iface['binder_score'],
+            'Surface_Hydrophobicity': iface['surface_hydrophobicity'],
+            'ShapeComplementarity': iface['interface_sc'],
+            'PackStat': iface['interface_packstat'],
+            'dG': iface['interface_dG'],
+            'dSASA': iface['interface_dSASA'],
+            'dG/dSASA': iface['interface_dG_SASA_ratio'],
+            'Interface_SASA_%': iface['interface_fraction'],
+            'Interface_Hydrophobicity': iface['interface_hydrophobicity'],
+            'n_InterfaceResidues': iface['interface_nres'],
+            'n_InterfaceHbonds': iface['interface_interface_hbonds'],
+            'InterfaceHbondsPercentage': iface['interface_hbond_percentage'],
+            'n_InterfaceUnsatHbonds': iface['interface_delta_unsat_hbonds'],
+            'InterfaceUnsatHbondsPercentage': iface['interface_delta_unsat_hbonds_percentage'],
+            'Interface_Helix%': metrics['alpha_interface'],
+            'Interface_BetaSheet%': metrics['beta_interface'],
+            'Interface_Loop%': metrics['loops_interface'],
+            'Binder_Helix%': metrics['alpha'],
+            'Binder_BetaSheet%': metrics['beta'],
+            'Binder_Loop%': metrics['loops'],
+            'InterfaceAAs': metrics['interface_AA'],
+            'Target_RMSD': metrics['target_rmsd'],
+            'TrajectoryTime': trajectory_time_text,
+            'Notes': metrics['seq_notes'],
+            'TargetSettings': settings_file,
+            'Filters': filters_file,
+            'AdvancedSettings': advanced_file,
+            'iptm_score': af2.get('iptm_score'),
+            'ipsae_score': af2.get('ipsae_score'),
+            'actifptm_score': af2.get('actifptm_score'),
+            # Present in aux["log"] only when the ESM-2 term is registered, so
+            # this is None for a stock run.
+            'esm_pll': af2.get('esm_pll'),
+            'surf_hydroph': af2.get('surf_hydroph'),
+            'surf_hydroph_all': af2.get('surf_hydroph_all'),
+            'iface_hydroph': af2.get('iface_hydroph'),
+            'Target_AntiHotspot': getattr(self.settings.target, 'anti_hotspot_residues', ''),
+            'n_AntiHotspotInterfaceResidues': metrics['anti_hotspot_nres'],
+            'AntiHotspotInterfaceFraction': metrics['anti_hotspot_fraction'],
+            'clash_rep': af2.get('clash_rep'),
+            'tgt_excl': af2.get('tgt_excl'),
+            'tgt_anch': af2.get('tgt_anch'),
+            'pLDDT_tier': metrics['plddt_tier'],
+        }
+
+        DataFrameManager.insert_row(self.trajectory_csv, trajectory_row)
+        # Callers expect the row in column order.
+        labels = DataFrameManager.generate_dataframe_labels()[0]
+        return [trajectory_row[c] for c in labels]
+
+    def _evaluate_trajectory_as_design(
+        self,
+        design_name: str,
+        trajectory_pdb: str,
+        trajectory_relaxed: str,
+        trajectory_metrics: dict[str, Any],
+        length: int,
+        binder_chain: str,
+        seed: int | None = None
+    ) -> bool:
+        """
+        Evaluate trajectory as a final design by predicting and scoring it.
+        If it passes all filters, accept it directly without MPNN.
+
+        Returns:
+            bool: True if trajectory was accepted, False otherwise
+        """
+        print(f"Evaluating trajectory {design_name} as potential final design...")
+        eval_time = time.time()
+
+        trajectory_sequence = trajectory_metrics['sequence']
+        trajectory_design_name = f"{design_name}_traj"
+
+        # Compile prediction models
+        with phase_timer.phase("compile_validation_models", self.trajectory_n, design_name):
+            self.predictor.compile_models(
+                self.settings.target.starting_pdb,
+                self.settings.target.chains,
+                trajectory_pdb,
+                length,
+                self.prediction_models,
+                self.multimer_validation,
+                seed=seed
+            )
+
+        # Predict complex with trajectory sequence
+        # predict_binder_complex returns a 3-tuple (stats, pass, filter_failures); the
+        # failure counts are already written to the failure CSV inside that call, so the
+        # third element is discarded here (unpacking into 2 raised "too many values to
+        # unpack (expected 2)" whenever a trajectory reached this no-MPNN acceptance path).
+        complex_statistics, pass_af2_filters, _filter_failures = (
+            self.predictor.predict_binder_complex(
+                trajectory_sequence,
+                trajectory_design_name,
+                self.settings.target.starting_pdb,
+                self.settings.target.chains,
+                length,
+                trajectory_pdb,
+                self.prediction_models,
+                self.settings.filters,
+                self.failure_csv,
+            )
+        )
+
+        if not pass_af2_filters:
+            print(f"Trajectory {design_name} did not pass AF2 filters in full prediction")
+            return False
+
+        # Calculate detailed statistics for each model
+        for model_num in self.prediction_models:
+            design_pdb = os.path.join(
+                self.paths["MPNN"],
+                f"{trajectory_design_name}_model{model_num+1}.pdb"
+            )
+            design_relaxed = os.path.join(
+                self.paths["MPNN/Relaxed"],
+                f"{trajectory_design_name}_model{model_num+1}.pdb"
+            )
+
+            if os.path.exists(design_pdb):
+                # Calculate additional metrics
+                additional_stats = self._calculate_mpnn_model_stats(
+                    design_pdb,
+                    design_relaxed,
+                    trajectory_pdb,
+                    binder_chain
+                )
+
+                complex_statistics[model_num + 1].update(additional_stats)
+
+                # Remove unrelaxed if requested
+                if self.settings.advanced.remove_unrelaxed_complex:
+                    os.remove(design_pdb)
+
+        # Calculate averages
+        complex_averages = DataFrameManager.calculate_averages(
+            complex_statistics, handle_aa=True
+        )
+
+        # Predict binder alone
+        binder_statistics = self.predictor.predict_binder_alone(
+            trajectory_sequence,
+            trajectory_design_name,
+            length,
+            trajectory_pdb,
+            binder_chain,
+            self.prediction_models
+        )
+
+        # Add binder RMSDs
+        for model_num in self.prediction_models:
+            binder_pdb = os.path.join(
+                self.paths["MPNN/Binder"],
+                f"{trajectory_design_name}_model{model_num+1}.pdb"
+            )
+
+            if os.path.exists(binder_pdb):
+                # Ported from upstream BindCraft 9ad863b: a failed RMSD calculation
+                # should warn and fall back to None rather than crash the batch.
+                rmsd_binder = None
+                try:
+                    rmsd_binder = self.scorer.calculate_unaligned_rmsd(
+                        trajectory_pdb, binder_pdb, binder_chain, "A"
+                    )
+                except Exception as e:
+                    print(f"Warning: unaligned RMSD calculation failed for {binder_pdb}: {e}")
+                binder_statistics[model_num + 1]['Binder_RMSD'] = rmsd_binder
+
+                if self.settings.advanced.remove_binder_monomer:
+                    os.remove(binder_pdb)
+
+        binder_averages = DataFrameManager.calculate_averages(binder_statistics)
+
+        # Validate sequence
+        seq_notes = SequenceAnalyzer.validate_design_sequence(
+            trajectory_sequence,
+            complex_averages.get('Relaxed_Clashes', None),
+            self.settings.advanced
+        )
+
+        eval_end_time = time.time() - eval_time
+        phase_timer.record("evaluate_trajectory", eval_end_time,
+                           self.trajectory_n, design_name,
+                           detail="validation model build, AF2 re-prediction and scoring")
+        elapsed_text = self._format_time(eval_end_time)
+
+        # Prepare data for CSV (format as MPNN design with score=0, seqid=100)
+        design_data = self._prepare_mpnn_data(
+            trajectory_design_name,
+            {
+                "seq": trajectory_sequence,
+                "score": 0.0,
+                "seqid": 100.0,
+            },  # Trajectory has 100% identity to itself
+            complex_statistics,
+            complex_averages,
+            binder_statistics,
+            binder_averages,
+            elapsed_text,
+            seq_notes,
+            length,
+        )
+
+        # Insert into MPNN CSV for record keeping
+        DataFrameManager.insert_data(self.mpnn_csv, design_data)
+
+        # Check filters using design_labels
+        filter_result = self.filter_engine.check_filters(design_data, self.design_labels)
+
+        if filter_result is True:
+            print(f"Trajectory {design_name} passed all design filters!")
+            self._accept_design(trajectory_design_name, design_data, design_name)
+            return True
+        print(f"Trajectory {design_name} did not pass design filters")
+        print(f"Failed filters: {filter_result}")
+        self.filter_engine.update_failure_statistics(filter_result)
+        self._reject_design(trajectory_design_name)
+        return False
+
+    @staticmethod
+    def _designed_binder_length(trajectory, sampled_length: int) -> int:
+        """The binder length that was actually built, not the one sampled beforehand.
+
+        Partial hallucination grows the binder from the input chain by terminal extensions
+        drawn per trajectory, so the sampled value describes the input and not the design.
+        The validation model is built from whatever is returned here, and building it at
+        the input length hands it the designed sequence and raises "Incompatible shapes"
+        after the optimisation has already succeeded.
+        """
+        designed = getattr(trajectory, "_binder_len", None)
+        if designed is None:
+            return int(sampled_length)
+        designed = int(designed)
+        if designed != int(sampled_length):
+            print(f"[length] designed binder is {designed} residues, not the "
+                  f"{int(sampled_length)} sampled from the input; using the designed "
+                  f"length downstream", flush=True)
+        return designed
+
+    def _motif_positions(self, trajectory, binder_chain: str) -> str:
+        """Binder positions held fixed by the trajectory, in trajectory-PDB numbering.
+
+        Partial hallucination and binder redesign hold a set of binder positions at the
+        input structure's coordinates. ProteinMPNN is otherwise free to rewrite them,
+        which would discard the motif the design was built around.
+
+        ``_prep_partial_binder`` records those positions as indices within the binder,
+        remapped when terminal extensions or length adjustments change the numbering.
+        ``save_pdb`` renumbers each chain from 1, so the PDB residue number is the index
+        plus one.
+
+        Returns a comma-separated, chain-prefixed string, empty for de novo design.
+        """
+        if self.binding_mode not in ('partial', 'binder_redesign'):
+            return ""
+
+        mapping = getattr(trajectory, "_region_mapping", None)
+        if mapping is not None and len(mapping.get("fixed_positions_new", [])) > 0:
+            indices = mapping["fixed_positions_new"]
+        else:
+            indices = trajectory.opt.get("fix_pos", [])
+
+        if indices is None or len(indices) == 0:
+            return ""
+        return ",".join(f"{binder_chain}{int(i) + 1}" for i in sorted(int(x) for x in indices))
+
+    def _run_mpnn_optimization(
+        self,
+        design_name: str,
+        trajectory_pdb: str,
+        trajectory_relaxed: str,
+        trajectory_metrics: dict[str, Any],
+        length: int,
+        binder_chain: str,
+        motif_positions: str = "",
+        seed: int | None = None
+    ) -> None:
+        """Run MPNN sequence optimization and prediction"""
+        mpnn_n = 1
+        accepted_mpnn = 0
+        design_start_time = time.time()
+
+        # Generate MPNN sequences
+        _phase_t = time.time()
+        mpnn_trajectories = self.mpnn_opt.generate_sequences(
+            trajectory_pdb,
+            binder_chain,
+            trajectory_metrics['interface_residues'],
+            length,
+            motif_positions,
+            seed=seed
+        )
+
+        phase_timer.record("mpnn_generate_sequences", time.time() - _phase_t,
+                           self.trajectory_n, design_name)
+        # Get existing sequences
+        existing_mpnn_sequences = set(
+            pd.read_csv(self.mpnn_csv, usecols=['Sequence'])['Sequence'].values
+        )
+
+        # Filter sequences
+        mpnn_sequences = self.mpnn_opt.filter_sequences(
+            mpnn_trajectories,
+            length,
+            existing_mpnn_sequences
+        )
+
+        del existing_mpnn_sequences
+
+        if not mpnn_sequences:
+            print('Duplicate MPNN designs sampled, skipping trajectory optimisation\n')
+            return
+
+        # Optimize beta if needed. A local handed to compile_models, not a write back
+        # onto the shared AdvancedSettings: that object outlives the trajectory, so
+        # assigning to it left every later trajectory validating at the raised recycle
+        # count whether or not its own structure was beta-sheeted.
+        num_recycles = self.settings.advanced.num_recycles_validation
+        if self.settings.advanced.optimise_beta and float(trajectory_metrics['beta']) > 15:
+            num_recycles = self.settings.advanced.optimise_beta_recycles_valid
+
+        # Compile prediction models
+        with phase_timer.phase("compile_validation_models", self.trajectory_n, design_name):
+            self.predictor.compile_models(
+                self.settings.target.starting_pdb,
+                self.settings.target.chains,
+                trajectory_pdb,
+                length,
+                self.prediction_models,
+                self.multimer_validation,
+                seed=seed,
+                num_recycles=num_recycles
+            )
+
+        # Process each MPNN sequence
+        for mpnn_sequence in mpnn_sequences:
+            mpnn_design_name = f"{design_name}_mpnn{mpnn_n}"
+
+            # Save FASTA if requested
+            self.mpnn_opt.save_sequence_fasta(mpnn_design_name, mpnn_sequence['seq'])
+
+            # Predict and score
+            accepted = self._process_mpnn_design(
+                mpnn_sequence,
+                mpnn_design_name,
+                design_name,
+                length,
+                trajectory_pdb,
+                binder_chain,
+                mpnn_n
+            )
+
+            if accepted:
+                accepted_mpnn += 1
+                self.accepted_designs += 1
+
+            mpnn_n += 1
+
+            if accepted_mpnn >= self.settings.advanced.max_mpnn_sequences:
+                break
+
+        # Report results
+        if accepted_mpnn >= 1:
+            print(f"Found {accepted_mpnn} MPNN designs passing filters\n")
+        else:
+            print("No accepted MPNN designs found for this trajectory.\n")
+
+        design_time = time.time() - design_start_time
+        print(f"Design and validation took: {self._format_time(design_time)}")
+
+    def _process_mpnn_design(
+        self,
+        mpnn_sequence: dict[str, Any],
+        mpnn_design_name: str,
+        design_name: str,
+        length: int,
+        trajectory_pdb: str,
+        binder_chain: str,
+        mpnn_n: int
+    ) -> bool:
+        """Process one MPNN design - predict, score, filter"""
+        mpnn_time = time.time()
+
+        # Predict complex
+        _phase_t = time.time()
+        mpnn_complex_statistics, pass_af2_filters, filter_failures = (
+            self.predictor.predict_binder_complex(
+                mpnn_sequence["seq"],
+                mpnn_design_name,
+                self.settings.target.starting_pdb,
+                self.settings.target.chains,
+                length,
+                trajectory_pdb,
+                self.prediction_models,
+                self.settings.filters,
+                self.failure_csv,
+            )
+        )
+
+        phase_timer.record("mpnn_predict_complex", time.time() - _phase_t,
+                           self.trajectory_n, design_name, detail=mpnn_design_name)
+        if not pass_af2_filters:
+            failure_reasons = ", ".join([f"{k} (failed {v}x)" for k, v in filter_failures.items()])
+            print(f"Base AF2 filters not passed for {mpnn_design_name}: {failure_reasons}")
+            print("  Skipping interface scoring")
+            return False
+
+        _phase_t = time.time()
+        # Calculate detailed statistics for each model
+        for model_num in self.prediction_models:
+            mpnn_design_pdb = os.path.join(
+                self.paths["MPNN"],
+                f"{mpnn_design_name}_model{model_num+1}.pdb"
+            )
+            mpnn_design_relaxed = os.path.join(
+                self.paths["MPNN/Relaxed"],
+                f"{mpnn_design_name}_model{model_num+1}.pdb"
+            )
+
+            if os.path.exists(mpnn_design_pdb):
+                # Calculate additional metrics
+                additional_stats = self._calculate_mpnn_model_stats(
+                    mpnn_design_pdb,
+                    mpnn_design_relaxed,
+                    trajectory_pdb,
+                    binder_chain
+                )
+
+                mpnn_complex_statistics[model_num + 1].update(additional_stats)
+
+                # Remove unrelaxed if requested
+                if self.settings.advanced.remove_unrelaxed_complex:
+                    os.remove(mpnn_design_pdb)
+
+        phase_timer.record("mpnn_score_complex", time.time() - _phase_t,
+                           self.trajectory_n, design_name, detail=mpnn_design_name)
+        # Calculate averages
+        mpnn_complex_averages = DataFrameManager.calculate_averages(
+            mpnn_complex_statistics, handle_aa=True
+        )
+
+        _phase_t = time.time()
+        # Predict binder alone
+        binder_statistics = self.predictor.predict_binder_alone(
+            mpnn_sequence['seq'],
+            mpnn_design_name,
+            length,
+            trajectory_pdb,
+            binder_chain,
+            self.prediction_models
+        )
+
+        phase_timer.record("mpnn_predict_binder_alone", time.time() - _phase_t,
+                           self.trajectory_n, design_name, detail=mpnn_design_name)
+        # Add binder RMSDs
+        for model_num in self.prediction_models:
+            mpnn_binder_pdb = os.path.join(
+                self.paths["MPNN/Binder"],
+                f"{mpnn_design_name}_model{model_num+1}.pdb"
+            )
+
+            if os.path.exists(mpnn_binder_pdb):
+                # Ported from upstream BindCraft 9ad863b: a failed RMSD calculation
+                # should warn and fall back to None rather than crash the batch.
+                rmsd_binder = None
+                try:
+                    rmsd_binder = self.scorer.calculate_unaligned_rmsd(
+                        trajectory_pdb, mpnn_binder_pdb, binder_chain, "A"
+                    )
+                except Exception as e:
+                    print(f"Warning: unaligned RMSD calculation failed for {mpnn_binder_pdb}: {e}")
+                binder_statistics[model_num + 1]['Binder_RMSD'] = rmsd_binder
+
+                if self.settings.advanced.remove_binder_monomer:
+                    os.remove(mpnn_binder_pdb)
+
+        binder_averages = DataFrameManager.calculate_averages(binder_statistics)
+
+        # Validate sequence
+        seq_notes = SequenceAnalyzer.validate_design_sequence(
+            mpnn_sequence['seq'],
+            mpnn_complex_averages.get('Relaxed_Clashes', None),
+            self.settings.advanced
+        )
+
+        mpnn_end_time = time.time() - mpnn_time
+        elapsed_mpnn_text = self._format_time(mpnn_end_time)
+
+        # Prepare data for CSV
+        mpnn_data = self._prepare_mpnn_data(
+            mpnn_design_name,
+            mpnn_sequence,
+            mpnn_complex_statistics,
+            mpnn_complex_averages,
+            binder_statistics,
+            binder_averages,
+            elapsed_mpnn_text,
+            seq_notes,
+            length
+        )
+
+        # Insert into CSV
+        DataFrameManager.insert_data(self.mpnn_csv, mpnn_data)
+
+        # Check filters
+        filter_result = self.filter_engine.check_filters(mpnn_data, self.design_labels)
+
+        if filter_result is True:
+            print(f"{mpnn_design_name} passed all filters")
+            self._accept_design(mpnn_design_name, mpnn_data, design_name)
+            return True
+        print(f"Unmet filter conditions for {mpnn_design_name}")
+        self.filter_engine.update_failure_statistics(filter_result)
+        self._reject_design(mpnn_design_name)
+        return False
+
+    def _calculate_mpnn_model_stats(
+        self,
+        mpnn_design_pdb: str,
+        mpnn_design_relaxed: str,
+        trajectory_pdb: str,
+        binder_chain: str
+    ) -> dict[str, Any]:
+        """Calculate detailed statistics for one MPNN model"""
+        # Clashes
+        num_clashes_mpnn = StructureAnalyzer.calculate_clash_score(mpnn_design_pdb)
+        num_clashes_mpnn_relaxed = StructureAnalyzer.calculate_clash_score(mpnn_design_relaxed)
+
+        # Interface scores
+        (mpnn_interface_scores, mpnn_interface_AA,
+         _mpnn_interface_residues) = self.scorer.score_interface(mpnn_design_relaxed, binder_chain)
+
+        # Secondary structure
+        (mpnn_alpha, mpnn_beta, mpnn_loops,
+         mpnn_alpha_interface, mpnn_beta_interface, mpnn_loops_interface,
+         mpnn_i_plddt, mpnn_ss_plddt) = StructureAnalyzer.calc_ss_percentage(
+            mpnn_design_pdb, self.settings.advanced, binder_chain
+        )
+
+        # RMSDs
+        rmsd_site = self.scorer.calculate_unaligned_rmsd(
+            trajectory_pdb, mpnn_design_pdb, binder_chain, binder_chain
+        )
+        target_rmsd = StructureAnalyzer.target_pdb_rmsd(
+            mpnn_design_pdb,
+            self.settings.target.starting_pdb,
+            self.settings.target.chains
+        )
+
+        return {
+            "i_pLDDT": mpnn_i_plddt,
+            "ss_pLDDT": mpnn_ss_plddt,
+            "Unrelaxed_Clashes": num_clashes_mpnn,
+            "Relaxed_Clashes": num_clashes_mpnn_relaxed,
+            "Binder_Energy_Score": mpnn_interface_scores["binder_score"],
+            "Surface_Hydrophobicity": mpnn_interface_scores["surface_hydrophobicity"],
+            "ShapeComplementarity": mpnn_interface_scores["interface_sc"],
+            "PackStat": mpnn_interface_scores["interface_packstat"],
+            "dG": mpnn_interface_scores["interface_dG"],
+            "dSASA": mpnn_interface_scores["interface_dSASA"],
+            "dG/dSASA": mpnn_interface_scores["interface_dG_SASA_ratio"],
+            "Interface_SASA_%": mpnn_interface_scores["interface_fraction"],
+            "Interface_Hydrophobicity": mpnn_interface_scores["interface_hydrophobicity"],
+            "n_InterfaceResidues": mpnn_interface_scores["interface_nres"],
+            "n_InterfaceHbonds": mpnn_interface_scores["interface_interface_hbonds"],
+            "InterfaceHbondsPercentage": mpnn_interface_scores["interface_hbond_percentage"],
+            "n_InterfaceUnsatHbonds": mpnn_interface_scores["interface_delta_unsat_hbonds"],
+            "InterfaceUnsatHbondsPercentage": mpnn_interface_scores[
+                "interface_delta_unsat_hbonds_percentage"
+            ],
+            "InterfaceAAs": mpnn_interface_AA,
+            "Interface_Helix%": mpnn_alpha_interface,
+            "Interface_BetaSheet%": mpnn_beta_interface,
+            "Interface_Loop%": mpnn_loops_interface,
+            "Binder_Helix%": mpnn_alpha,
+            "Binder_BetaSheet%": mpnn_beta,
+            "Binder_Loop%": mpnn_loops,
+            "Hotspot_RMSD": rmsd_site,
+            "Target_RMSD": target_rmsd,
+        }
+
+    def _prepare_mpnn_data(
+        self,
+        mpnn_design_name: str,
+        mpnn_sequence: dict[str, Any],
+        mpnn_complex_statistics: dict[int, dict[str, Any]],
+        mpnn_complex_averages: dict[str, Any],
+        binder_statistics: dict[int, dict[str, Any]],
+        binder_averages: dict[str, Any],
+        elapsed_mpnn_text: str,
+        seq_notes: str,
+        length: int
+    ) -> list[Any]:
+        """Prepare MPNN data for CSV insertion"""
+        settings_file = os.path.basename(self.settings.target.design_path)
+        filters_file = "filters"
+        advanced_file = self.settings.advanced.design_algorithm
+
+        # Get seed and helicity from design name
+        seed = int(mpnn_design_name.split('_s')[1].split('_')[0])
+        helicity = 0.0  # Would need to track this
+
+        # Positional: zipped against core_labels in
+        # DataFrameManager.generate_dataframe_labels(). A label added there needs
+        # the same label at the same index here, or every column after it shifts.
+        statistics_labels = [
+            'pLDDT', 'pTM', 'i_pTM', 'actifpTM', 'pAE', 'i_pAE', 'i_pLDDT', 'ss_pLDDT',
+            'Unrelaxed_Clashes', 'Relaxed_Clashes', 'Binder_Energy_Score',
+            'Surface_Hydrophobicity', 'ShapeComplementarity', 'PackStat', 'dG',
+            'dSASA', 'dG/dSASA', 'Interface_SASA_%', 'Interface_Hydrophobicity',
+            'n_InterfaceResidues', 'n_InterfaceHbonds', 'InterfaceHbondsPercentage',
+            'n_InterfaceUnsatHbonds', 'InterfaceUnsatHbondsPercentage',
+            'Interface_Helix%', 'Interface_BetaSheet%', 'Interface_Loop%',
+            'Binder_Helix%', 'Binder_BetaSheet%', 'Binder_Loop%', 'InterfaceAAs',
+            'Hotspot_RMSD', 'Target_RMSD'
+        ]
+
+        mpnn_data = [
+            mpnn_design_name, self.settings.advanced.design_algorithm, length,
+            seed, helicity, self.settings.target.target_hotspot_residues,
+            mpnn_sequence['seq'], '', mpnn_sequence['score'], mpnn_sequence['seqid']
+        ]
+
+        # Add complex statistics
+        for label in statistics_labels:
+            mpnn_data.append(mpnn_complex_averages.get(label))
+            for model in range(1, 6):
+                mpnn_data.append(mpnn_complex_statistics.get(model, {}).get(label, None))
+
+        # Add binder statistics
+        for label in ['pLDDT', 'pTM', 'pAE', 'Binder_RMSD']:
+            mpnn_data.append(binder_averages.get(label))
+            for model in range(1, 6):
+                mpnn_data.append(binder_statistics.get(model, {}).get(label, None))
+
+        mpnn_data.extend([elapsed_mpnn_text, seq_notes, settings_file, filters_file, advanced_file])
+
+        return mpnn_data
+
+    def _accept_design(self, mpnn_design_name: str, mpnn_data: list[Any], design_name: str) -> None:
+        """Accept a design - copy files and update CSVs"""
+        # Find best model by pLDDT
+        plddt_values = {i: mpnn_data[i] for i in range(11, 16) if mpnn_data[i] is not None}
+        highest_plddt_key = int(max(plddt_values, key=plddt_values.get))
+        best_model_number = highest_plddt_key - 10
+
+        best_model_pdb = os.path.join(
+            self.paths["MPNN/Relaxed"],
+            f"{mpnn_design_name}_model{best_model_number}.pdb"
+        )
+
+        # Copy to Accepted
+        shutil.copy(best_model_pdb, self.paths["Accepted"])
+
+        # Insert into final CSV
+        final_data = ['', *mpnn_data]
+        DataFrameManager.insert_data(self.final_csv, final_data)
+
+        # Copy associated files
+        FileManager.copy_accepted_files(
+            design_name,
+            best_model_pdb,
+            self.paths,
+            self.settings.advanced
+        )
+
+    def _reject_design(self, mpnn_design_name: str) -> None:
+        """Reject a design - copy to Rejected folder"""
+        # Find any model to copy to rejected
+        for model_num in self.prediction_models:
+            pdb_file = os.path.join(
+                self.paths["MPNN/Relaxed"],
+                f"{mpnn_design_name}_model{model_num+1}.pdb"
+            )
+            if os.path.exists(pdb_file):
+                shutil.copy(pdb_file, self.paths["Rejected"])
+                break
+
+    def _finalize_pipeline(self) -> None:
+        """Finalize pipeline - print statistics"""
+        elapsed_time = time.time() - self.script_start_time
+        elapsed_text = self._format_time(elapsed_time)
+
+        print(
+            f"\nFinished all designs. Script execution for {self.trajectory_n} "
+            f"trajectories took: {elapsed_text}"
+        )
+
+        # Print filter summary
+        if self.filter_engine:
+            self.filter_engine.print_filter_summary()
+
+    def _save_starting_stats(self) -> None:
+        """Score the starting input structure with AF2 and Rosetta into starting.csv."""
+        from colabdesign import clear_mem, mk_afdesign_model
+        from colabdesign.shared.utils import copy_dict
+
+        if os.path.exists(self.starting_csv):
+            print("starting.csv already exists, skipping starting stats calculation")
+            return
+
+        binder_chain = self.settings.target.binder_chain
+        if not binder_chain:
+            print(
+                "No binder_chain set; skipping starting stats (no existing binder in starting PDB)"
+            )
+            return
+
+        starting_pdb = self.settings.target.starting_pdb
+        target_chains = self.settings.target.chains
+        print(f"\nCalculating starting stats for {os.path.basename(starting_pdb)}...")
+
+        # Extract binder sequence and length from the starting PDB
+        aa_map = {
+            'ALA': 'A', 'ARG': 'R', 'ASN': 'N', 'ASP': 'D', 'CYS': 'C',
+            'GLN': 'Q', 'GLU': 'E', 'GLY': 'G', 'HIS': 'H', 'ILE': 'I',
+            'LEU': 'L', 'LYS': 'K', 'MET': 'M', 'PHE': 'F', 'PRO': 'P',
+            'SER': 'S', 'THR': 'T', 'TRP': 'W', 'TYR': 'Y', 'VAL': 'V'
+        }
+        parser = PDBParser(QUIET=True)
+        structure = parser.get_structure("start", starting_pdb)
+        binder_sequence = ""
+        for model in structure:
+            for chain in model:
+                if chain.id == binder_chain:
+                    for res in chain.get_residues():
+                        hetflag, _, _ = res.id
+                        if not hetflag.strip() and res.get_resname() in aa_map:
+                            binder_sequence += aa_map[res.get_resname()]
+            break
+        length = len(binder_sequence)
+
+        if length == 0:
+            print(
+                f"Could not extract binder sequence from chain {binder_chain}; "
+                "skipping starting stats"
+            )
+            return
+
+        print(f"  Binder chain {binder_chain}: {length} residues")
+
+        # Run AF2 prediction on the starting complex (one model only)
+        clear_mem()
+        af_model = mk_afdesign_model(
+            protocol="binder",
+            debug=False,
+            data_dir=self.settings.advanced.af_params_dir,
+            use_multimer=self.multimer_validation,
+            num_recycles=self.settings.advanced.num_recycles_validation,
+            use_initial_guess=True,
+            use_initial_atom_pos=False,
+        )
+        af_model.prep_inputs(
+            pdb_filename=starting_pdb,
+            chain=target_chains,
+            binder_chain=binder_chain,
+            binder_len=length,
+            use_binder_template=True,
+            rm_target_seq=self.settings.advanced.rm_template_seq_predict,
+            rm_target_sc=self.settings.advanced.rm_template_sc_predict,
+            rm_template_ic=False,
+        )
+        model_num = self.prediction_models[0]
+        af_model.predict(
+            seq=binder_sequence,
+            models=[model_num],
+            num_recycles=self.settings.advanced.num_recycles_validation,
+            verbose=False,
+        )
+        prediction_metrics = copy_dict(af_model.aux["log"])
+        af2_metrics = {
+            'plddt': round(prediction_metrics['plddt'], 2),
+            'ptm':   round(prediction_metrics['ptm'], 2),
+            'i_ptm': round(prediction_metrics['i_ptm'], 2),
+            'pae':   round(prediction_metrics['pae'], 2),
+            'i_pae': round(prediction_metrics['i_pae'], 2),
+        }
+
+        # Save predicted PDB for structural / Rosetta scoring
+        starting_pred_pdb = os.path.join(self.settings.target.design_path, 'starting_predicted.pdb')
+        starting_relaxed_pdb = os.path.join(
+            self.settings.target.design_path, "starting_relaxed.pdb"
+        )
+        af_model.save_pdb(starting_pred_pdb)
+        clear_mem()
+
+        self.scorer.relax_structure(starting_pred_pdb, starting_relaxed_pdb)
+
+        num_clashes = StructureAnalyzer.calculate_clash_score(starting_pred_pdb)
+        num_clashes_relaxed = StructureAnalyzer.calculate_clash_score(starting_relaxed_pdb)
+
+        (alpha, beta, loops,
+         alpha_interface, beta_interface, loops_interface,
+         i_plddt, ss_plddt) = StructureAnalyzer.calc_ss_percentage(
+            starting_pred_pdb, self.settings.advanced, binder_chain
+        )
+
+        (interface_scores, interface_AA,
+         interface_residues) = self.scorer.score_interface(starting_relaxed_pdb, binder_chain)
+
+        target_rmsd = StructureAnalyzer.target_pdb_rmsd(
+            starting_pred_pdb,
+            self.settings.target.starting_pdb,
+            self.settings.target.chains,
+        )
+
+        seq_notes = SequenceAnalyzer.validate_design_sequence(
+            binder_sequence, num_clashes_relaxed, self.settings.advanced
+        )
+
+        design_name = f"starting_{os.path.splitext(os.path.basename(starting_pdb))[0]}"
+        settings_file = os.path.basename(self.settings.target.design_path)
+        advanced_file = self.settings.advanced.design_algorithm
+
+        starting_data = [
+            design_name, self.settings.advanced.design_algorithm, length, 0,
+            0.0, self.settings.target.target_hotspot_residues,
+            binder_sequence, interface_residues,
+            af2_metrics['plddt'], af2_metrics['ptm'], af2_metrics['i_ptm'],
+            af2_metrics['pae'], af2_metrics['i_pae'],
+            i_plddt, ss_plddt,
+            num_clashes, num_clashes_relaxed,
+            interface_scores['binder_score'],
+            interface_scores['surface_hydrophobicity'],
+            interface_scores['interface_sc'],
+            interface_scores['interface_packstat'],
+            interface_scores['interface_dG'],
+            interface_scores['interface_dSASA'],
+            interface_scores['interface_dG_SASA_ratio'],
+            interface_scores['interface_fraction'],
+            interface_scores['interface_hydrophobicity'],
+            interface_scores['interface_nres'],
+            interface_scores['interface_interface_hbonds'],
+            interface_scores['interface_hbond_percentage'],
+            interface_scores['interface_delta_unsat_hbonds'],
+            interface_scores['interface_delta_unsat_hbonds_percentage'],
+            alpha_interface, beta_interface, loops_interface,
+            alpha, beta, loops,
+            interface_AA, target_rmsd,
+            "0 hours, 0 minutes, 0 seconds", seq_notes,
+            settings_file, "filters", advanced_file,
+            af2_metrics.get('iptm_score'),
+            af2_metrics.get('ipsae_score'),
+            af2_metrics.get('actifptm_score'),
+        ]
+
+        DataFrameManager.create_dataframe(self.starting_csv, self.trajectory_labels)
+        DataFrameManager.insert_data(self.starting_csv, starting_data)
+
+        print(f"Starting stats saved to {self.starting_csv}")
+        print(f"  pLDDT={af2_metrics['plddt']}, i_pTM={af2_metrics['i_ptm']}, "
+              f"dG={interface_scores['interface_dG']}")
+
+    def _check_model(self) -> None:
+        parser = PDBParser(QUIET=True)
+        structure = parser.get_structure("struct", self.settings.target.starting_pdb)
+
+        for model in structure:
+            print(f"Model: {model.id}")
+            for chain in model:
+                print(f" Chain: {chain.id!r}")
+                residues = []
+                for res in chain.get_residues():
+                    hetflag, resseq, icode = res.id
+                    if hetflag.strip():  # skip HETATM unless you want them
+                        continue
+                    residues.append((resseq, icode, res.get_resname()))
+                if residues:
+                    print("  First 10 residues:", residues[:10])
+                    print("  Residue numbers:", [r[0] for r in residues])
+
+    @staticmethod
+    def _format_time(seconds: float) -> str:
+        """Format time in hours, minutes, seconds"""
+        hours = int(seconds // 3600)
+        minutes = int((seconds % 3600) // 60)
+        secs = int(seconds % 60)
+        return f"{hours} hours, {minutes} minutes, {secs} seconds"

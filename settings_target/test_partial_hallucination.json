@@ -1,0 +1,14 @@
+{
+    "design_path": "./outputs/test_partial/",
+    "binder_name": "test_partial",
+    "starting_pdb": "./inputs/target.pdb",
+    "chains": "B",
+    "target_hotspot_residues": "",
+    "lengths": [180, 200],
+    "number_of_final_designs": 100,
+    "design_mode": "partial",
+    "binder_chain": "A",
+    "positions": "1-9,11-20,24-40,46-48,57-81,91-175,186-203",
+    "loops": [1, 2, 1, 1, 2, 1],
+    "order": [0, 1, 2, 3, 4, 5, 6]
+}

@@ -1,0 +1,36 @@
+{
+  "experiment": "de novo generation equivalence (seed=42, length=70, target 5o45 PD-L1)",
+  "job_id": "28531853",
+  "node": "gpu-a30-n07 (A30)",
+  "determinism_noise_floor_ref1_vs_ref2_binderB": {
+    "chain": "B",
+    "n": 70,
+    "direct_ca_rmsd": 0.0,
+    "superposed_ca_rmsd": 0.0,
+    "seq_identity": 1.0
+  },
+  "equivalence_ref1_vs_orig1_binderB": {
+    "chain": "B",
+    "n": 70,
+    "direct_ca_rmsd": 14.9264,
+    "superposed_ca_rmsd": 9.7059,
+    "seq_identity": 0.0429
+  },
+  "sanity_target_chainA_ref1_vs_orig1": {
+    "chain": "A",
+    "n": 115,
+    "direct_ca_rmsd": 0.8524,
+    "superposed_ca_rmsd": 0.8524,
+    "seq_identity": 1.0
+  },
+  "classification": {
+    "ref1": "Clashing (rejected)",
+    "ref2": "Clashing (rejected)",
+    "orig1": "Relaxed (accepted)"
+  },
+  "orig1_trajectory_stats_present": true,
+  "ref_trajectory_stats": "empty (trajectory rejected as clashing)",
+  "binder_seq_ref1": "MTPFTRMVEILHRMPPDQVQEAMEIIFEEWFPAEYGPDYTFTPTEFTDIMHARFDTVLERMRARHLLPPA",
+  "binder_seq_orig1": "GAIPKLCQMASYTRNHRLFRELMYMAVKVDREPRLRSPSAQRRILGEAVELVRRLDPKKAPEILRRAGMV",
+  "verdict": "NOT EQUIVALENT: same seed -> different binder design. Refactored is internally deterministic (ref1==ref2). AdvancedSettings round-trip is lossless, so divergence originates in the generation/ColabDesign code path, not config."
+}

@@ -1,0 +1,64 @@
+# Ruff configuration. The repository carries no packaging metadata; this file exists for the
+# linter alone.
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+exclude = [
+    # ColabDesign, vendored from sokrypton/ColabDesign, and DeepMind's AlphaFold under it.
+    # Third-party code that this repository patches rather than owns, so its style is not this
+    # repository's to enforce and a reformat would make it undiffable against upstream.
+    "src/custom_design",
+    "params",
+    # Notebooks.
+    "notebooks",
+    "nbks",
+]
+
+[tool.ruff.lint]
+# Rules that catch a defect or a name that cannot resolve at runtime, plus the modernisation
+# and simplification families:
+#
+#   E, W    pycodestyle
+#   F       Pyflakes
+#   I       import sorting
+#   UP      pyupgrade, for a tree that targets Python 3.12
+#   B       flake8-bugbear
+#   C4      flake8-comprehensions
+#   SIM     flake8-simplify
+#   RET     flake8-return
+#   RUF     ruff's own rules
+select = ["E", "W", "F", "I", "UP", "B", "C4", "SIM", "RET", "RUF"]
+
+[tool.ruff.lint.per-file-ignores]
+# Third-party files kept as they were received, so each can be diffed against its source.
+# Only the Pyflakes checks for names that cannot resolve apply to them, minus the two that
+# a star import makes unavoidable.
+#
+#   functions/, bindcraft.py   BindCraft's original implementation, unchanged so a run on
+#                              that entry point reproduces upstream.
+#   src/ipsae.py               Dunbrack's ipsae.py v3, redistributed under its own terms.
+#   tools/nudge_metrics_lib.py A byte-for-byte copy of the pre-registered reference
+#                              implementation the differentiable nudge terms are validated
+#                              against. Editing it invalidates that comparison.
+"functions/*.py" = ["E", "W", "I", "UP", "B", "C4", "SIM", "RET", "RUF", "F401", "F403", "F405", "F841"]
+"bindcraft.py" = ["E", "W", "I", "UP", "B", "C4", "SIM", "RET", "RUF", "F401", "F403", "F405", "F841"]
+"src/ipsae.py" = ["E", "W", "I", "UP", "B", "C4", "SIM", "RET", "RUF", "F401", "F403", "F405", "F841"]
+"tools/nudge_metrics_lib.py" = ["E", "W", "I", "UP", "B", "C4", "SIM", "RET", "RUF", "F401", "F403", "F405", "F841"]
+
+# A suite that skips itself with `pytest.importorskip` has to call it before the import it
+# guards, which puts a module-level import below a statement.
+# A test class holding its own table of cases is not a mutable default anyone can
+# mutate across instances, and a `pytest.importorskip` guard has to run before the
+# import it guards, which puts a module-level import below a statement.
+"tests/*.py" = ["E402", "RUF012"]
+
+[tool.ruff.format]
+# The third-party files listed under per-file-ignores are excluded from formatting too, for
+# the same reason: each is kept as it was received so it can be diffed against its source.
+exclude = [
+    "functions/*.py",
+    "bindcraft.py",
+    "src/ipsae.py",
+    "tools/nudge_metrics_lib.py",
+]

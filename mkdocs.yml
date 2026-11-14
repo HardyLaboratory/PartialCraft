@@ -1,0 +1,84 @@
+site_name: mod-bindcraft
+site_url: https://ben-silke.github.io/mod-bindcraft/
+repo_url: https://github.com/ben-silke/mod-bindcraft
+edit_uri: ''
+
+# The site is built from the repository's own Markdown. website/ holds symbolic
+# links to README.md, CHANGELOG.md, CONTRIBUTING.md and docs/, so README.md is the
+# home page and every relative link resolves as it does on GitHub. Nothing is
+# copied or generated at build time.
+docs_dir: website
+site_dir: build/site
+
+theme:
+  name: material
+  features:
+    - navigation.sections
+    - navigation.footer
+    - content.code.copy
+    - toc.integrate
+  palette:
+    - scheme: default
+      toggle:
+        icon: material/brightness-7
+        name: Dark mode
+    - scheme: slate
+      toggle:
+        icon: material/brightness-4
+        name: Light mode
+
+plugins:
+  - search
+  - callouts   # renders GitHub's "> [!NOTE]" blocks as admonitions
+
+markdown_extensions:
+  - admonition
+  - def_list
+  - tables
+  - toc:
+      permalink: true
+  - pymdownx.superfences
+
+nav:
+  - Home: README.md
+  - Documentation index: docs/index.md
+  - First steps:
+      - Overview: docs/intro/overview.md
+      - Installation: docs/intro/install.md
+      - 'Tutorial part 1: Design a binder against PD-L1': docs/intro/tutorial01.md
+      - 'Tutorial part 2: Read what the run produced': docs/intro/tutorial02.md
+      - 'Tutorial part 3: Keep part of an existing binder': docs/intro/tutorial03.md
+      - 'Tutorial part 4: Steer a design with a loss term': docs/intro/tutorial04.md
+  - Topic guides:
+      - The design loop: docs/topics/design-loop.md
+      - Design modes: docs/topics/design-modes.md
+      - Loss terms: docs/topics/loss-terms.md
+      - ProteinMPNN: docs/topics/mpnn.md
+      - Scoring and filters: docs/topics/scoring-and-filters.md
+      - What a run writes: docs/topics/outputs.md
+      - Differences from BindCraft: docs/topics/differences.md
+  - Feature notes:
+      - Terminal extensions: docs/terminal_extensions.md
+      - Seed sequences: docs/seed_sequences.md
+      - Nudge loss terms: docs/nudge_loss_terms.md
+      - ESM-2 naturalness loss: docs/esm2_naturalness_loss.md
+      - Interface occupancy: docs/interface_occupancy.md
+      - ProteinMPNN composition bias: docs/mpnn_composition_bias.md
+  - How-to guides:
+      - Set up a new target: docs/howto/new-target.md
+      - Run on a SLURM cluster: docs/howto/run-on-slurm.md
+      - Run partial hallucination: docs/howto/partial-hallucination.md
+      - Steer a binder off a patch: docs/howto/anti-hotspots.md
+      - Tune a nudge term: docs/howto/tune-a-nudge-term.md
+      - Add a loss term: docs/howto/add-a-loss-term.md
+  - Reference:
+      - Command line: docs/ref/cli.md
+      - Target settings: docs/ref/target-settings.md
+      - Advanced settings: docs/ref/advanced-settings.md
+      - Filters: docs/ref/filters.md
+      - Output columns: docs/ref/output-columns.md
+      - Architecture: docs/ref/architecture.md
+      - Glossary: docs/glossary.md
+  - The project:
+      - Release notes: CHANGELOG.md
+      - Contributing: CONTRIBUTING.md

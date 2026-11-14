@@ -1,0 +1,88 @@
+{
+  "multiseed": {
+    "seeds": [
+      1,
+      7,
+      13,
+      42,
+      101,
+      256,
+      777,
+      2024
+    ],
+    "per_seed": [
+      {
+        "seed": 1,
+        "ref_plddt": 90.6,
+        "ref_class": "Accepted",
+        "orig_plddt": 93.5,
+        "orig_class": "Accepted"
+      },
+      {
+        "seed": 7,
+        "ref_plddt": 56.5,
+        "ref_class": "LowConfidence",
+        "orig_plddt": 76.7,
+        "orig_class": "Accepted"
+      },
+      {
+        "seed": 13,
+        "ref_plddt": 57.6,
+        "ref_class": "Clashing",
+        "orig_plddt": 58.6,
+        "orig_class": "LowConfidence"
+      },
+      {
+        "seed": 42,
+        "ref_plddt": 61.7,
+        "ref_class": "Clashing",
+        "orig_plddt": 95.1,
+        "orig_class": "Accepted"
+      },
+      {
+        "seed": 101,
+        "ref_plddt": 76.0,
+        "ref_class": "Accepted",
+        "orig_plddt": 61.1,
+        "orig_class": "LowConfidence"
+      },
+      {
+        "seed": 256,
+        "ref_plddt": 37.5,
+        "ref_class": "Clashing",
+        "orig_plddt": 92.6,
+        "orig_class": "Accepted"
+      },
+      {
+        "seed": 777,
+        "ref_plddt": 61.8,
+        "ref_class": "LowConfidence",
+        "orig_plddt": 67.7,
+        "orig_class": "LowConfidence"
+      },
+      {
+        "seed": 2024,
+        "ref_plddt": 56.4,
+        "ref_class": "Clashing",
+        "orig_plddt": 93.1,
+        "orig_class": "Accepted"
+      }
+    ],
+    "refactored": {
+      "n": 8,
+      "mean_plddt": 62.3,
+      "accepted": 2
+    },
+    "original": {
+      "n": 8,
+      "mean_plddt": 79.8,
+      "accepted": 5
+    }
+  },
+  "confirm_actifptm_disabled": {
+    "vs_original_superposed_ca_rmsd": 9.706,
+    "seq_identity": 0.043,
+    "mean_plddt": 61.7,
+    "conclusion": "identical to refactored-with-actifptm -> add_actifptm_metric is NOT the cause"
+  }
+}

@@ -1,0 +1,37 @@
+Third-party code vendored into this directory
+=============================================
+
+src/custom_design/colabdesign is a PARTIAL copy of ColabDesign. It holds only the files
+this repository patches; everything else is resolved from the ColabDesign package the
+environment installs, through the method resolution order of `mk_custom_af_model`. The
+engine addresses this copy as `src.custom_design.colabdesign` and never as the bare name
+`colabdesign`, which belongs to the installed package.
+
+The files here were forked from ColabDesign commit
+e31a56fe1d9b4de25c8697f3a28b75892941cc72. install_bindcraft.sh and requirements-ci.txt pin
+the installed package to that same commit, so the patched files and the files they inherit
+come from one upstream state. `af/utils.py` and `shared/utils.py` are vendored unmodified
+and are byte-identical to that commit, which is how an installed package can be checked
+against the pin.
+
+ColabDesign
+    https://github.com/sokrypton/ColabDesign, Sergey Ovchinnikov.
+    Beer-ware licence, reproduced in LICENSE.txt beside this file. That licence requires
+    the notice be retained, which is why it is here.
+
+AlphaFold
+    af/alphafold/ is DeepMind's AlphaFold, Apache License 2.0, reproduced in
+    af/alphafold/LICENSE. Each file retains its own copyright header. The AlphaFold2
+    model parameters are separately licensed by DeepMind under CC BY 4.0 and are
+    downloaded by install_bindcraft.sh rather than distributed here.
+
+ESM-MSA
+    esm_msa/ is Meta AI's Evolutionary Scale Modeling
+    (https://github.com/facebookresearch/esm), MIT licensed, reproduced in
+    esm_msa/LICENSE. Each file retains its own copyright header.
+
+ProteinMPNN
+    mpnn/ holds ColabDesign's own files for driving ProteinMPNN
+    (https://github.com/dauparas/ProteinMPNN, MIT licensed), so it falls under the
+    ColabDesign notice above. The weights and the rest of that package come from the
+    installed ColabDesign.

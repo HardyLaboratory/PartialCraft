@@ -1,0 +1,25 @@
+name: lint
+
+on:
+  pull_request:
+  push:
+    branches: [develop, master]
+
+concurrency:
+  group: lint-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lint:
+    name: ruff check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      # Pinned: a linter's findings change between releases, so an unpinned install makes the
+      # verdict move without anything in the repository changing.
+      - run: pip install 'ruff==0.16.2'
+      # Rules and exclusions come from pyproject.toml.
+      - run: ruff check --output-format=github .

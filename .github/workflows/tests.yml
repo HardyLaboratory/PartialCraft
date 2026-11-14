@@ -1,0 +1,39 @@
+name: tests
+
+on:
+  pull_request:
+  push:
+    branches: [develop, master]
+
+# A new push to the same branch supersedes the run in flight.
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  unit:
+    name: unit tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: requirements-ci.txt
+      - run: pip install -r requirements-ci.txt
+
+      # No suite is excluded by name. Three of them reach PyRosetta -- licensed, not on
+      # PyPI, absent from a hosted runner -- and each skips itself with
+      # `pytest.importorskip("pyrosetta")`, so a rename cannot silently drop a suite from
+      # the run. `-rs` prints what skipped and why.
+      #
+      # No PYTHONPATH is set. `colabdesign` must resolve to the complete library installed
+      # from requirements-ci.txt, exactly as it does in the container. Adding
+      # src/custom_design here puts the repository's partial copy on sys.path under that
+      # name, which shadows the real library: the ProteinMPNN suites then fail on
+      # `cannot import name 'mk_mpnn_model' from partially initialized module`, and their
+      # `importorskip("colabdesign")` guard cannot skip them because the partial copy
+      # answers to the name.
+      - name: Run the test suite
+        run: python -m pytest tests/ -rs

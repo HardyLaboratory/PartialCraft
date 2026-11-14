@@ -1,0 +1,45 @@
+cff-version: 1.2.0
+title: mod-bindcraft
+message: >-
+  Work using this software should cite the BindCraft paper. Work using the
+  partial design methods this fork adds should additionally cite the
+  preferred-citation entry below.
+type: software
+authors:
+  - family-names: Silke
+    given-names: Ben
+  - family-names: Silke
+    given-names: Dylan
+repository-code: https://github.com/ben-silke/mod-bindcraft
+license: MIT
+
+references:
+  - type: article
+    title: One-shot design of functional protein binders with BindCraft
+    authors:
+      - family-names: Pacesa
+        given-names: Martin
+      - family-names: Nickel
+        given-names: Lennart
+      - family-names: Schellhaas
+        given-names: Christian
+    year: 2025
+    journal: Nature
+    volume: 646
+    start: 483
+    end: 492
+    doi: 10.1038/s41586-025-09429-6
+
+# Placeholder. Replace title, year, journal and doi when the paper describing
+# the partial design methods is submitted.
+preferred-citation:
+  type: article
+  title: '[Title to be assigned]'
+  authors:
+    - family-names: Silke
+      given-names: Ben
+    - family-names: Silke
+      given-names: Dylan
+  year: 2026
+  journal: '[Journal]'
+  notes: In preparation.

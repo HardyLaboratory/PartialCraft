@@ -1,0 +1,44 @@
+# Dependencies for the test job in .github/workflows/tests.yml.
+#
+# This is not the design environment. install_bindcraft.sh builds that, and it carries PyRosetta,
+# a licensed package that cannot be installed from PyPI. The suites needing PyRosetta are named in
+# the workflow and do not run here.
+#
+# jax is the CPU wheel: every test in this set runs on CPU, and the GPU wheel is a large download
+# that buys nothing.
+pytest==8.3.4
+numpy==2.2.1
+pandas==2.2.3
+scipy==1.15.1
+biopython==1.84
+jax[cpu]==0.4.38
+
+# ColabDesign, the library BindCraft drives AlphaFold2 and ProteinMPNN through. The complete
+# library is installed under the name `colabdesign`, which is what the container provides and what
+# `src/design/loss_functions.py` and the ProteinMPNN suites import. The repository's own partial
+# copy at src/custom_design/colabdesign holds only the files it patches, and the engine addresses
+# that one as `src.custom_design.colabdesign`. The two must not be confused: putting the partial
+# copy on sys.path under the bare name shadows the complete one.
+#
+# The pin is the commit src/custom_design/colabdesign was forked from, which is the commit the
+# apptainer images install, so the tests exercise the same two halves a design run does. It is a
+# git reference rather than a release because PyPI carries a single colabdesign release, 1.1.1,
+# which predates the fork base by two and a half years; the names crossing the boundary all still
+# exist in it, but `design_model.set_seq` and `af.loss.get_seq_ent_loss` differ, and it calls
+# jax.tree_map, a name the jax in the images no longer provides.
+colabdesign @ git+https://github.com/sokrypton/ColabDesign.git@e31a56fe1d9b4de25c8697f3a28b75892941cc72
+
+# Pinned separately rather than left to colabdesign's own resolution, so a release of it cannot
+# move the versions the tests run against.
+dm-haiku==0.0.13
+ml_collections==1.0.0
+chex==0.1.88
+optax==0.2.4
+immutabledict==4.2.1
+dm-tree==0.1.8
+joblib==1.4.2
+py3Dmol==2.4.2
+
+# colabdesign.shared.plot imports pyplot at module scope, and colabdesign/__init__.py reaches it.
+matplotlib==3.10.0
+tqdm==4.67.1
