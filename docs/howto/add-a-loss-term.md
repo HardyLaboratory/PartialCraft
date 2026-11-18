@@ -52,8 +52,15 @@ not do. The comment is the documentation: `tools/gen_advanced_settings_docs.py` 
 into [advanced settings](../ref/advanced-settings.md), and the docs workflow fails if the
 page and the dataclass disagree.
 
-Then register it in `TrajectoryGenerator`, next to the existing
-`_register_developability_terms`.
+Then register it in `TrajectoryGenerator._register_loss_terms`, which every design
+mode calls and which is the only writer of `opt["weights"]`.
+
+Before you add one, check it belongs in this loss at all. A term whose effect is
+*which amino acid appears* rather than where the backbone goes does not survive
+ProteinMPNN, which rewrites a median 63.4% of the residues: that is why the
+developability terms are biases on ProteinMPNN's logits instead, in
+[nudgeMPNN](../nudgempnn.md). A term about shape, pose or contact belongs here; a
+term about composition belongs there.
 
 ## Record it
 

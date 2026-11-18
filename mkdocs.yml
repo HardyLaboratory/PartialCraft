@@ -60,16 +60,12 @@ nav:
   - Feature notes:
       - Terminal extensions: docs/terminal_extensions.md
       - Seed sequences: docs/seed_sequences.md
-      - Nudge loss terms: docs/nudge_loss_terms.md
-      - ESM-2 naturalness loss: docs/esm2_naturalness_loss.md
-      - Interface occupancy: docs/interface_occupancy.md
-      - ProteinMPNN composition bias: docs/mpnn_composition_bias.md
+      - nudgeMPNN: docs/nudgempnn.md
   - How-to guides:
       - Set up a new target: docs/howto/new-target.md
       - Run on a SLURM cluster: docs/howto/run-on-slurm.md
       - Run partial hallucination: docs/howto/partial-hallucination.md
       - Steer a binder off a patch: docs/howto/anti-hotspots.md
-      - Tune a nudge term: docs/howto/tune-a-nudge-term.md
       - Add a loss term: docs/howto/add-a-loss-term.md
   - Reference:
       - Command line: docs/ref/cli.md

@@ -132,15 +132,22 @@ without steering, and a `weights_X`. All default to off.
 
 | Term | What it measures |
 | --- | --- |
-| `use_surface_hydrophobicity_loss` | Fraction of the binder's surface that is hydrophobic. Validated against PyRosetta on 624 designs: Pearson 0.961, MAE 0.015. |
-| `use_sap_loss` | Spatial aggregation propensity, as a soft maximum over per-residue patch hydrophobicity. |
-| `use_off_epitope_loss` | Share of binder contact landing away from the named epitope. |
-| `use_buried_unsat_loss` | Buried polar atoms with no hydrogen-bond partner. |
-| `use_core_packing_loss` | Under-packed core, as a cavity penalty. |
-| `use_interface_occupancy_loss` | Interstitial-occupancy deficit at the interface. |
-| `use_esm_loss` | Pseudo-log-likelihood of the binder sequence under ESM-2. |
 | `use_clash_repulsion_loss` | Binder against the target volume, on the partial-hallucination path only. |
 | `use_target_exclusion_loss`, `use_target_anchor_loss` | What a target crop deleted: the volume of the removed residues, and the distances to them. |
+
+**The developability terms are gone from this loss.** Surface hydrophobicity, SAP,
+off-epitope contact, buried unpaired polars, the cavity penalty, the interstitial-occupancy
+deficit and the ESM-2 naturalness loss were all steered during hallucination, and
+ProteinMPNN then rewrote a median 63.4% of the residues underneath them: a property that
+follows from *which residue is where* did not survive to the delivered design. Measured
+backbone-to-ProteinMPNN correlations were +0.31 for aggregation-prone patches but **-0.07
+for surface hydrophobicity** and +0.18 for liability motifs.
+
+Developability is steered at the ProteinMPNN stage now, by
+[nudgeMPNN](https://github.com/HardyLaboratory/NudgeMPNN) — see
+[ProteinMPNN](#mpnn) below. Every setting those terms used is registered as retired, so a
+configuration file that still carries one is refused with what to set instead rather than
+running as if it had been honoured.
 
 Two further things are selectable rather than additive:
 
@@ -150,8 +157,7 @@ Two further things are selectable rather than additive:
 - `loss_objective` chooses which interface confidence score is driven: `iptm` (BindCraft's),
   `ipsae`, or `actifptm`. All three are recorded whichever one is driven.
 
-[Loss terms](docs/topics/loss-terms.md) says what each one can and cannot do;
-[tune a nudge term](docs/howto/tune-a-nudge-term.md) is the procedure for picking a weight.
+[Loss terms](docs/topics/loss-terms.md) says what each one can and cannot do.
 
 ### ProteinMPNN <a name="mpnn"></a>
 
@@ -161,9 +167,12 @@ sequence on it. Two changes follow from that:
 - A motif supplied by partial hallucination or redesign is withheld from ProteinMPNN.
   Before this it was withheld only where its residues happened to fall at the interface.
   `src/scoring/motif_fidelity.py` measures how much of a motif survived.
-- Charge and ESM-2 biases can be applied to ProteinMPNN's own logits, which is where a
-  composition constraint has to act. See
-  [composition bias](docs/mpnn_composition_bias.md).
+- Developability is steered here, not in the hallucination loss, because this is where a
+  composition constraint has to act. `nudgempnn_terms` names any of five terms — surface
+  hydrophobicity off the interface, exposed M/W, a net-charge band, liability motifs, and
+  an ESM-2 preference — from the
+  [nudgeMPNN](https://github.com/HardyLaboratory/NudgeMPNN) package. ProteinMPNN itself is
+  unmodified and nothing is retrained. See [nudgeMPNN](docs/nudgempnn.md).
 
 ### Reporting <a name="reporting"></a>
 

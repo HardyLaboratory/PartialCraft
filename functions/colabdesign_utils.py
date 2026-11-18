@@ -349,16 +349,16 @@ def mpnn_gen_sequence(trajectory_pdb, binder_chain, trajectory_interface_residue
     # clear GPU memory
     clear_mem()
 
-    # composition steering, off unless a weight is set (see src/design/mpnn_bias.py).
-    # Imported here so the legacy entry point does not pull in the refactored stack.
-    from src.design import mpnn_bias
+    # off unless nudgempnn_terms names a term (see src/design/nudgempnn_bias.py).
+    # imported here so the legacy entry point does not pull in the refactored stack
+    from src.design import nudgempnn_bias
 
-    get = mpnn_bias.settings_getter(advanced_settings)
-    axes = mpnn_bias.axes_from_settings(get)
-    motif_arrays = mpnn_bias.build_motif_arrays_from_settings(get)
+    get = nudgempnn_bias.settings_getter(advanced_settings)
+    axes = nudgempnn_bias.axes_from_settings(get)
+    motif_arrays = nudgempnn_bias.build_motif_arrays_from_settings(get)
 
     # initialise MPNN model
-    mpnn_model = mpnn_bias.make_mpnn_model(motif_arrays=motif_arrays,
+    mpnn_model = nudgempnn_bias.make_mpnn_model(motif_arrays=motif_arrays,
                                            axes=axes,
                                            backbone_noise=advanced_settings["backbone_noise"],
                                            model_name=advanced_settings["model_path"],
@@ -377,16 +377,8 @@ def mpnn_gen_sequence(trajectory_pdb, binder_chain, trajectory_interface_residue
     # prepare inputs for MPNN
     mpnn_model.prep_inputs(pdb_filename=trajectory_pdb, chain=design_chains, fix_pos=fixed_positions, rm_aa=advanced_settings["omit_AAs"])
 
-    # add the composition bias to the omit_AAs and fixed-position biases already present
-    bias_kwargs = dict(
-        temperature=get("mpnn_bias_temperature", 0.25),
-        surface_cutoff=get("mpnn_bias_surface_cutoff", 2.0),
-        interface_cutoff=get("mpnn_bias_interface_cutoff", 8.0))
-    delta = mpnn_bias.apply_composition_bias(mpnn_model, axes, **bias_kwargs)
-    bands = mpnn_bias.apply_band_bias(mpnn_model, axes, **bias_kwargs)
-    if delta is not None or bands is not None or motif_arrays is not None:
-        print("MPNN composition bias: " + mpnn_bias.describe(
-            axes, mpnn_bias.motif_weights_from_settings(get)))
+    # add the bias to the omit_AAs and fixed-position biases already present
+    nudgempnn_bias.install(mpnn_model, get)
 
     # sample MPNN sequences in parallel
     mpnn_sequences = mpnn_model.sample(temperature=advanced_settings["sampling_temp"], num=1, batch=advanced_settings["num_seqs"])

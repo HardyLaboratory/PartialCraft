@@ -13,6 +13,14 @@ scipy==1.15.1
 biopython==1.84
 jax[cpu]==0.4.38
 
+# nudgeMPNN, which holds the developability terms. The engine's own composition-steering code
+# moved there, so `src/design/nudgempnn_bias.py` and the ProteinMPNN suites import it. Tier 1 of
+# it needs numpy alone; the patched decode loop needs jax, haiku and ColabDesign, all of which
+# are already here, so no extra is requested. The `esm` term additionally needs a converted ESM-2
+# checkpoint, which no test requires: tests/test_mpnn_sampler_parity.py exercises the terms that
+# are computed from the backbone, and the ESM-2 scoring path is tested in the package itself.
+nudgeMPNN @ git+https://github.com/HardyLaboratory/NudgeMPNN.git
+
 # ColabDesign, the library BindCraft drives AlphaFold2 and ProteinMPNN through. The complete
 # library is installed under the name `colabdesign`, which is what the container provides and what
 # `src/design/loss_functions.py` and the ProteinMPNN suites import. The repository's own partial

@@ -26,10 +26,7 @@ Each of these documents one feature in the depth its measurement needed.
 
 - [Terminal extensions](terminal_extensions.md)
 - [Seed sequences](seed_sequences.md)
-- [Nudge loss terms](nudge_loss_terms.md): SAP, off-epitope, buried unpaired polars, cavity
-- [ESM-2 naturalness loss](esm2_naturalness_loss.md)
-- [Interface occupancy](interface_occupancy.md)
-- [ProteinMPNN composition bias](mpnn_composition_bias.md)
+- [nudgeMPNN](nudgempnn.md): the developability bias on ProteinMPNN's logits
 
 ## How-to guides
 
@@ -37,7 +34,6 @@ Each of these documents one feature in the depth its measurement needed.
 - [Run on a SLURM cluster](howto/run-on-slurm.md)
 - [Run partial hallucination](howto/partial-hallucination.md)
 - [Steer a binder off a patch](howto/anti-hotspots.md)
-- [Tune a nudge term](howto/tune-a-nudge-term.md)
 - [Add a loss term](howto/add-a-loss-term.md)
 
 ## Reference

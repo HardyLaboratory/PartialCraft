@@ -2,7 +2,7 @@
 
 from colabdesign import clear_mem
 
-from . import mpnn_bias
+from . import nudgempnn_bias
 
 
 class MPNNOptimizer:
@@ -79,13 +79,14 @@ class MPNNOptimizer:
         # Clear GPU memory
         clear_mem()
 
-        # Composition steering, off unless a weight is set
-        get = mpnn_bias.settings_getter(self.advanced_settings)
-        axes = mpnn_bias.axes_from_settings(get)
-        motif_arrays = mpnn_bias.build_motif_arrays_from_settings(get)
+        # Off unless nudgempnn_terms names a term. Built here only to pick the
+        # sampler; the full set, esm included, is installed after prep_inputs.
+        get = nudgempnn_bias.settings_getter(self.advanced_settings)
+        axes = nudgempnn_bias.axes_from_settings(get)
+        motif_arrays = nudgempnn_bias.build_motif_arrays_from_settings(get)
 
         # Initialize MPNN model
-        self.mpnn_model = mpnn_bias.make_mpnn_model(
+        self.mpnn_model = nudgempnn_bias.make_mpnn_model(
             motif_arrays=motif_arrays,
             axes=axes,
             backbone_noise=self.advanced_settings.backbone_noise,
@@ -107,29 +108,8 @@ class MPNNOptimizer:
             rm_aa=self.advanced_settings.omit_AAs
         )
 
-        # ESM-2 naturalness: a per-position profile rather than a residue-space
-        # direction, so it needs the sequence the backbone arrives with and is
-        # built after prep_inputs. Off unless mpnn_bias_weight_esm is set.
-        if float(get("mpnn_bias_weight_esm", 0.0)):
-            from .esm_mpnn_bias import esm_axis_from_settings
-
-            axes = [
-                *list(axes),
-                esm_axis_from_settings(get, mpnn_bias.binder_sequence(self.mpnn_model, length)),
-            ]
-
-        # Add the composition bias on top of the omit_AAs and fixed-position biases
-        bias_kwargs = {
-            'binder_len': length,
-            'temperature': get("mpnn_bias_temperature", 0.25),
-            'surface_cutoff': get("mpnn_bias_surface_cutoff", 2.0),
-            'interface_cutoff': get("mpnn_bias_interface_cutoff", 8.0)
-        }
-        delta = mpnn_bias.apply_composition_bias(self.mpnn_model, axes, **bias_kwargs)
-        bands = mpnn_bias.apply_band_bias(self.mpnn_model, axes, **bias_kwargs)
-        if delta is not None or bands is not None or motif_arrays is not None:
-            print("MPNN composition bias: " + mpnn_bias.describe(
-                axes, mpnn_bias.motif_weights_from_settings(get)))
+        # On top of the omit_AAs and fixed-position biases already in `bias`.
+        nudgempnn_bias.install(self.mpnn_model, get, binder_len=length)
 
         # Sample sequences
         return self.mpnn_model.sample(
