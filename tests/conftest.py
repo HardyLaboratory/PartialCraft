@@ -1,9 +1,9 @@
-"""Shared fixtures for the ESM-2 tests.
+"""Shared fixtures.
 
 ``src/__init__.py`` imports pandas, pyrosetta and the rest of the BindCraft
-stack, which the ESM-2 modules do not need. These tests therefore load
-``src/design/esm2_jax.py`` and friends through a synthetic package so relative
-imports still resolve, without executing ``src/__init__.py``.
+stack, which most modules under test do not need. These tests therefore load
+individual modules out of ``src/design`` through a synthetic package, so
+relative imports still resolve without executing ``src/__init__.py``.
 """
 
 import importlib.util
@@ -11,24 +11,10 @@ import os
 import sys
 import types
 
-import pytest
-
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DESIGN_DIR = os.path.join(REPO_ROOT, "src", "design")
 
-#: The vendored ProteinMPNN package. Its ``motif_bias`` module is deliberately
-#: free of ColabDesign imports so it can be loaded the same way.
-MPNN_DIR = os.path.join(REPO_ROOT, "src", "custom_design", "colabdesign", "mpnn")
-
-#: Where converted weights live. Override for a non-default conversion.
-WEIGHTS_DIR = os.environ.get("BINDCRAFT_ESM2_DIR",
-                             os.path.join(REPO_ROOT, "params", "esm2_jax"))
-
-#: Small checkpoint used for the parity tests; 8M keeps them fast.
-TEST_MODEL = os.environ.get("BINDCRAFT_ESM2_TEST_MODEL", "esm2_t6_8M_UR50D")
-
-_PKG = "_esm_under_test"
-_MPNN_PKG = "_mpnn_under_test"
+_PKG = "_module_under_test"
 
 
 def _load_package(name, directory):
@@ -56,11 +42,6 @@ def _load_from(pkg_name, directory, name):
 def load_module(name):
     """Import ``src/design/<name>.py`` as ``_esm_under_test.<name>``."""
     return _load_from(_PKG, DESIGN_DIR, name)
-
-
-def load_mpnn_module(name):
-    """Import ``src/custom_design/colabdesign/mpnn/<name>.py`` standalone."""
-    return _load_from(_MPNN_PKG, MPNN_DIR, name)
 
 
 class FakeAFModel:
@@ -155,51 +136,6 @@ def fake_complex(target_len=40, binder_len=45, seed=0, gap=17.0):
            "pseudo": soft, "hard": jax.nn.one_hot(soft.argmax(-1), 20)}
     return outputs, seq, jnp.asarray(ca)
 
-
-@pytest.fixture(scope="session")
-def esm2_jax():
-    return load_module("esm2_jax")
-
-
-@pytest.fixture(scope="session")
-def esm2_weights():
-    return load_module("esm2_weights")
-
-
-@pytest.fixture(scope="session")
-def esm_loss():
-    return load_module("esm_loss")
-
-
-@pytest.fixture(scope="session")
-def weights_available():
-    return os.path.exists(os.path.join(WEIGHTS_DIR, f"{TEST_MODEL}.npz"))
-
-
-@pytest.fixture(scope="session")
-def params(esm2_weights, weights_available):
-    """Converted parameters for :data:`TEST_MODEL`, or skip."""
-    if not weights_available:
-        pytest.skip(
-            f"no converted weights for {TEST_MODEL} in {WEIGHTS_DIR}; run "
-            f"tools/convert_esm2_weights.py --model {TEST_MODEL} --out-dir {WEIGHTS_DIR}"
-        )
-    return esm2_weights.load_esm2_params(TEST_MODEL, weights_dir=WEIGHTS_DIR, dtype="float32")
-
-
-@pytest.fixture(scope="session")
-def torch_reference():
-    """The fair-esm model + batch converter, or skip if torch/esm are absent.
-
-    Deliberately an optional dependency: the container that runs BindCraft has
-    neither, and the JAX implementation must not need them. These tests are
-    what gets run in the *conversion* environment, where both exist.
-    """
-    torch = pytest.importorskip("torch")
-    esm = pytest.importorskip("esm")
-    model, alphabet = esm.pretrained.load_model_and_alphabet(TEST_MODEL)
-    model.eval()
-    return torch, model, alphabet, alphabet.get_batch_converter()
 
 
 #: A few sequences with different lengths and compositions. The long one

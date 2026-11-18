@@ -23,18 +23,6 @@ from src.custom_design.colabdesign import mk_custom_af_model as mk_partial_binde
 from ..analysis import StructureAnalyzer
 from ..utils import phase_timer
 from ..utils.dataframe_manager import DataFrameManager
-from .burial_losses import (
-    BURIED_UNSAT_TRAJECTORY_SD,
-    add_buried_unsat_loss,
-    add_buried_unsat_metric,
-    add_core_packing_loss,
-    add_core_packing_metric,
-)
-from .epitope_loss import TRAJECTORY_SD as OFF_EPITOPE_TRAJECTORY_SD
-from .epitope_loss import add_off_epitope_loss, add_off_epitope_metric
-from .esm_loss import add_esm_loss, add_esm_metric
-from .hydrophobicity import add_surface_hydrophobicity_loss, add_surface_hydrophobicity_metric
-from .interface_occupancy import add_interface_occupancy_loss, add_interface_occupancy_metric
 from .loss_functions import (
     add_actifptm_loss,
     add_anti_hotspot_centroid_loss,
@@ -49,9 +37,6 @@ from .loss_functions import (
     add_target_exclusion_loss,
     add_termini_distance_loss,
 )
-from .patch_loss import PATCH_MIDPOINT, PATCH_SCALE, PATCH_TRAJECTORY_SD, add_patch_loss
-from .sap_loss import TRAJECTORY_SD as SAP_TRAJECTORY_SD
-from .sap_loss import add_sap_loss, add_sap_metric
 
 
 def normalise_omit_aas(omit_aas):
@@ -83,47 +68,6 @@ class TrajectoryGenerator:
         self.advanced_settings = advanced_settings
         self.design_paths = design_paths
         self.af_model = None
-
-    def _register_esm_naturalness(self):
-        """Register the ESM-2 naturalness term on the current ``af_model``.
-
-        Three states, controlled by advanced settings:
-
-        * ``use_esm_loss`` -- add ``-PLL`` as a weighted loss (key ``esm``),
-          plus the raw PLL as a weight-0 metric so a weight sweep can be read
-          straight off the trajectory CSV.
-        * ``use_esm_metric`` -- log PLL at weight 0 only. The recommended
-          on-ramp: naturalness is measured but steers nothing.
-        * neither -- do nothing at all, and in particular do not load any
-          weights. This is the default, so stock behaviour is untouched and
-          runs without converted ESM-2 weights present are unaffected.
-
-        Must be called after ``prep_inputs`` (it stages parameters into
-        ``af_model._inputs``) and before the design algorithm runs.
-        """
-        s = self.advanced_settings
-        use_loss = getattr(s, "use_esm_loss", False)
-        use_metric = getattr(s, "use_esm_metric", False)
-        if not (use_loss or use_metric):
-            return
-
-        kwargs = {
-            "model_name": s.esm_model,
-            "weights_dir": s.esm_weights_dir,
-            "dtype": s.esm_dtype,
-            "mode": s.esm_pll_mode,
-            "mask_fraction": s.esm_mask_fraction,
-            "seq_source": s.esm_seq_source,
-            "remat": s.esm_remat,
-        }
-        if use_loss:
-            print(f"Adding ESM-2 naturalness loss: model={s.esm_model} "
-                  f"weight={s.weights_esm} mode={s.esm_pll_mode}")
-            add_esm_loss(self.af_model, weight=s.weights_esm, add_metric=True, **kwargs)
-        else:
-            print(f"Tracking ESM-2 naturalness as a weight-0 metric: model={s.esm_model} "
-                  f"mode={s.esm_pll_mode}")
-            add_esm_metric(self.af_model, **kwargs)
 
     def _resolve_anti_hotspot_settings(self, trajectory_settings):
         """Make naming anti-hotspot residues enough on its own to act on them.
@@ -277,201 +221,12 @@ class TrajectoryGenerator:
               f"('{spec}'): weight={weight}")
         add_anti_hotspot_centroid_loss(self.af_model, positions, weight=weight)
 
-    def _register_surface_hydrophobicity(self):
-        """Register the surface-hydrophobicity term (off unless enabled).
-
-        A developability NUDGE: it steers toward less hydrophobic surface among
-        designs the interface objective already likes. It is justified by
-        hydrophobicity being orthogonal to binding quality, not by it predicting
-        binding -- see the hydrophobicity-filter-validity experiment. Evaluate
-        it at matched binding quality, never on pooled means.
-        """
-        s = self.advanced_settings
-        use_loss = getattr(s, "use_surface_hydrophobicity_loss", False)
-        use_metric = getattr(s, "use_surface_hydrophobicity_metric", False)
-        if not (use_loss or use_metric):
-            return
-        kwargs = {
-            "temperature": s.surface_hydrophobicity_temperature,
-            "surface_cutoff": s.surface_hydrophobicity_cutoff,
-            "exclude_interface": getattr(s, "surface_hydrophobicity_exclude_interface", True),
-            "interface_cutoff": getattr(s, "surface_hydrophobicity_interface_cutoff", 8.0),
-        }
-        if use_loss:
-            print(
-                f"Adding surface-hydrophobicity loss: "
-                f"weight={s.weights_surface_hydrophobicity} "
-                f"T={s.surface_hydrophobicity_temperature} "
-                f"exclude_interface={getattr(s, 'surface_hydrophobicity_exclude_interface', True)}"
-            )
-            add_surface_hydrophobicity_loss(
-                self.af_model, weight=s.weights_surface_hydrophobicity,
-                add_metric=True, **kwargs)
-        else:
-            print("Tracking surface hydrophobicity as a weight-0 metric")
-            add_surface_hydrophobicity_metric(self.af_model, **kwargs)
-
-    def _register_developability_terms(self):
-        """Register the five H3 developability terms, each off by default.
-
-        Every term follows the same three-state pattern as the ESM-2 and
-        surface-hydrophobicity terms: ``use_<term>_loss`` steers, ``use_<term>_metric``
-        logs at weight 0 only, and neither leaves the loss graph untouched.
-
-        * ``sap`` -- spatial aggregation propensity, ``src/design/sap_loss.py``
-        * ``off_epitope`` -- interface contact away from the hotspot set,
-          ``src/design/epitope_loss.py``
-        * ``buried_unsat`` -- buried unpaired backbone polar atoms,
-          ``src/design/burial_losses.py``
-        * ``cavity`` -- core packing shortfall, ``src/design/burial_losses.py``
-        * ``interface_occupancy`` -- interstitial occupancy deficit across the
-          interface, ``src/design/interface_occupancy.py``
-        * ``patch`` -- exposed surface mass of the binder,
-          ``src/design/patch_loss.py``
-
-        The first three divide themselves by ``<term>_trajectory_sd`` before the
-        weight is applied, so one weight means the same thing across them. The
-        division is inside the term rather than here, so an engine invoked
-        without this method still gets it.
-
-        Two terms raise rather than becoming silent non-treatments: the
-        off-epitope term if the model was prepped without a hotspot set,
-        because the epitope is undefined without one, and the interface
-        occupancy term if there is no target chain.
-        """
-        s = self.advanced_settings
-        def g(k, d):
-            return getattr(s, k, d)
-
-        if g("use_sap_loss", False) or g("use_sap_metric", False):
-            kwargs = {
-                "radius": g("sap_radius", 6.0),
-                "neighbour_temp": g("sap_neighbour_temperature", 1.5),
-                "exposure_midpoint": g("sap_exposure_midpoint", 3.5),
-                "exposure_scale": g("sap_exposure_scale", 0.75),
-                "softmax_temp": g("sap_softmax_temperature", 0.15),
-                "exclude_interface": g("sap_exclude_interface", True),
-                "interface_cutoff": g("sap_interface_cutoff", 8.0),
-                "trajectory_sd": g("sap_trajectory_sd", SAP_TRAJECTORY_SD),
-            }
-            if g("use_sap_loss", False):
-                print(f"Adding SAP loss: weight={g('weights_sap', 0.0)} "
-                      f"exclude_interface={kwargs['exclude_interface']}")
-                add_sap_loss(self.af_model, weight=g("weights_sap", 0.0),
-                             add_metric=True, **kwargs)
-            else:
-                print("Tracking SAP as a weight-0 metric")
-                add_sap_metric(self.af_model, **kwargs)
-
-        if g("use_off_epitope_loss", False) or g("use_off_epitope_metric", False):
-            kwargs = {
-                "shell": g("off_epitope_shell", 8.0),
-                "contact_distance": g("off_epitope_contact_distance", 8.0),
-                "trajectory_sd": g("off_epitope_trajectory_sd",
-                                OFF_EPITOPE_TRAJECTORY_SD),
-            }
-            if g("use_off_epitope_loss", False):
-                print(f"Adding off-epitope loss: weight={g('weights_off_epitope', 0.0)} "
-                      f"shell={kwargs['shell']}")
-                add_off_epitope_loss(self.af_model,
-                                     weight=g("weights_off_epitope", 0.0),
-                                     add_metric=True, **kwargs)
-            else:
-                print("Tracking the off-epitope fraction as a weight-0 metric")
-                add_off_epitope_metric(self.af_model, **kwargs)
-
-        if g("use_buried_unsat_loss", False) or g("use_buried_unsat_metric", False):
-            kwargs = {
-                "hbond_dist": g("buried_unsat_hbond_distance", 3.5),
-                "hbond_temp": g("buried_unsat_hbond_temperature", 0.4),
-                "burial_cutoff": g("buried_unsat_burial_cutoff", 4.0),
-                "burial_temp": g("buried_unsat_burial_temperature", 1.0),
-                "include_sidechain_partners": g(
-                    "buried_unsat_include_sidechain_partners", True),
-                "include_sidechain_candidates": g(
-                    "buried_unsat_include_sidechain_candidates", True),
-                "normalise": g("buried_unsat_normalise", True),
-                "trajectory_sd": g("buried_unsat_trajectory_sd",
-                                BURIED_UNSAT_TRAJECTORY_SD),
-            }
-            if g("use_buried_unsat_loss", False):
-                print("Adding buried-unpaired-polars loss: "
-                      f"weight={g('weights_buried_unsat', 0.0)}")
-                add_buried_unsat_loss(self.af_model,
-                                      weight=g("weights_buried_unsat", 0.0),
-                                      add_metric=True, **kwargs)
-            else:
-                print("Tracking buried unpaired polars as a weight-0 metric")
-                add_buried_unsat_metric(self.af_model, **kwargs)
-
-        if g("use_core_packing_loss", False) or g("use_core_packing_metric", False):
-            kwargs = {
-                "target_density": g("core_packing_target_density", 7.0),
-                "core_cutoff": g("core_packing_core_cutoff", 5.2),
-                "core_temp": g("core_packing_core_temperature", 0.75),
-                "shortfall_temp": g("core_packing_shortfall_temperature", 1.0),
-            }
-            if g("use_core_packing_loss", False):
-                print(f"Adding cavity penalty: weight={g('weights_core_packing', 0.0)} "
-                      f"target_density={kwargs['target_density']}")
-                add_core_packing_loss(self.af_model,
-                                      weight=g("weights_core_packing", 0.0),
-                                      add_metric=True, **kwargs)
-            else:
-                print("Tracking the cavity penalty as a weight-0 metric")
-                add_core_packing_metric(self.af_model, **kwargs)
-
-        if g("use_patch_loss", False) or g("use_patch_metric", False):
-            kwargs = {
-                "midpoint": g("patch_burial_midpoint", PATCH_MIDPOINT),
-                "scale": g("patch_burial_scale", PATCH_SCALE),
-                "trajectory_sd": g("patch_trajectory_sd", PATCH_TRAJECTORY_SD),
-            }
-            if g("use_patch_loss", False):
-                print(f"Adding exposed-surface-mass loss: "
-                      f"weight={g('weights_patch', 0.0)} "
-                      f"midpoint={kwargs['midpoint']} scale={kwargs['scale']}")
-                add_patch_loss(self.af_model, weight=g("weights_patch", 0.0),
-                               add_metric=True, **kwargs)
-            else:
-                print("Tracking the exposed surface mass as a weight-0 metric")
-                add_patch_loss(self.af_model, weight=0.0, add_metric=True,
-                               **kwargs)
-
-        if (g("use_interface_occupancy_loss", False)
-                or g("use_interface_occupancy_metric", False)):
-            kwargs = {
-                "reference": g("interface_occupancy_reference", 11.62),
-                "radius": g("interface_occupancy_radius", 8.0),
-                "occupancy_temp": g("interface_occupancy_temperature", 1.0),
-                "deficit_temp": g("interface_occupancy_deficit_temperature", 1.0),
-                "interface_cutoff": g("interface_occupancy_interface_cutoff", 8.0),
-                "interface_temp": g("interface_occupancy_interface_temperature", 1.0),
-            }
-            if g("use_interface_occupancy_loss", False):
-                print("Adding interface occupancy deficit: "
-                      f"weight={g('weights_interface_occupancy', 0.0)} "
-                      f"reference={kwargs['reference']}")
-                add_interface_occupancy_loss(
-                    self.af_model,
-                    weight=g("weights_interface_occupancy", 0.0),
-                    add_metric=True, **kwargs)
-            else:
-                print("Tracking the interface occupancy deficit as a weight-0 metric")
-                add_interface_occupancy_metric(self.af_model, **kwargs)
-
     def _check_partial_loss_terms_available(self, trajectory_settings,
                                             target_hotspot_residues):
         """Refuse, before the model build, a term the partial path cannot run.
 
-        Every mode now registers the same terms, and two of them have a prerequisite
-        the partial protocol does not always meet. Checking here costs a message;
-        letting the registration raise costs a set of AlphaFold2 parameters first,
-        once per trajectory.
-
-        The off-epitope term needs ``opt["hotspot"]``, which only a named
-        ``target_hotspot_residues`` sets -- the epitope is undefined without one and
-        the term would be identically zero.
+        Checking here costs a message; letting the registration raise costs a set
+        of AlphaFold2 parameters first, once per trajectory.
 
         ``anti_hotspot_strategy`` "hotspots" steers by drawing a surface patch and
         handing it to prep in place of the user's hotspots, which
@@ -484,15 +239,6 @@ class TrajectoryGenerator:
         (independent of the strategy) do not go through it and still register.
         """
         s = self.advanced_settings
-        if (getattr(s, "use_off_epitope_loss", False)
-                or getattr(s, "use_off_epitope_metric", False)) and not (
-                    target_hotspot_residues or "").strip():
-            raise ValueError(
-                "the off-epitope term needs target_hotspot_residues, which names the "
-                "epitope it measures contact away from; without one the epitope is "
-                "undefined and the term would be identically zero. Name them in the "
-                "target settings, or turn off use_off_epitope_loss / "
-                "use_off_epitope_metric.")
 
         spec = (getattr(trajectory_settings, "anti_hotspot_residues", "") or "").strip()
         if not spec:
@@ -593,15 +339,8 @@ class TrajectoryGenerator:
         # Log all three interface scores (i-pTM, ipSAE, actifpTM) every trajectory
         # as weight-0 metrics -> enables the selection-metric arm from the CSV.
         add_interface_metrics(self.af_model)
-        # ESM-2 sequence-naturalness term (off unless explicitly enabled).
-        self._register_esm_naturalness()
-        # Surface-hydrophobicity nudge (off unless explicitly enabled).
-        self._register_surface_hydrophobicity()
         self._register_anti_hotspot_centroid(trajectory_settings)
         self._register_anti_hotspot_penalty(trajectory_settings)
-        # SAP, off-epitope, buried unpaired polars, the cavity penalty and the
-        # interface occupancy deficit (each off unless explicitly enabled).
-        self._register_developability_terms()
 
     def generate_trajectory(
         self,

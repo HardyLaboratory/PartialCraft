@@ -25,9 +25,7 @@ src/
 │   ├── mpnn_optimizer.py       MPNNOptimizer
 │   ├── prediction.py           PredictionEngine
 │   ├── loss_functions.py       the loss and metric callbacks
-│   ├── sap_loss.py  epitope_loss.py  burial_losses.py
-│   ├── hydrophobicity.py  interface_occupancy.py
-│   └── esm_loss.py  esm2_jax.py
+│   └── nudgempnn_bias.py       settings -> the nudgeMPNN terms
 ├── analysis/
 │   ├── structure_analyzer.py   StructureAnalyzer
 │   └── sequence_analyzer.py    SequenceAnalyzer
@@ -72,8 +70,8 @@ quietly changing meaning.
 `.github/workflows/lint.yml`
 : `ruff check` at a pinned version, over `E`, `W`, `F`, `I`, `UP`, `B`, `C4`, `SIM`, `RET`
   and `RUF`. Files this repository does not own the style of keep a narrower set through
-  `per-file-ignores` in `pyproject.toml`: `functions/` and `bindcraft.py`, `src/ipsae.py`,
-  and `tools/nudge_metrics_lib.py`, each with the reason beside it.
+  `per-file-ignores` in `pyproject.toml`: `functions/` and `bindcraft.py`, and
+  `src/ipsae.py`, each with the reason beside it.
 
 `.github/workflows/tests.yml`
 : `pytest tests/ -rs` on a hosted runner, with nothing excluded. The three suites that

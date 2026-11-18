@@ -739,12 +739,6 @@ class BinderDesigner:
             'iptm_score': af2.get('iptm_score'),
             'ipsae_score': af2.get('ipsae_score'),
             'actifptm_score': af2.get('actifptm_score'),
-            # Present in aux["log"] only when the ESM-2 term is registered, so
-            # this is None for a stock run.
-            'esm_pll': af2.get('esm_pll'),
-            'surf_hydroph': af2.get('surf_hydroph'),
-            'surf_hydroph_all': af2.get('surf_hydroph_all'),
-            'iface_hydroph': af2.get('iface_hydroph'),
             'Target_AntiHotspot': getattr(self.settings.target, 'anti_hotspot_residues', ''),
             'n_AntiHotspotInterfaceResidues': metrics['anti_hotspot_nres'],
             'AntiHotspotInterfaceFraction': metrics['anti_hotspot_fraction'],

@@ -39,8 +39,6 @@ keeps the value.
 | Column | What it holds |
 |---|---|
 | `iptm_score`, `ipsae_score`, `actifptm_score` | All three interface objectives, whichever one `loss_objective` drives. |
-| `esm_pll` | ESM-2 mean log-likelihood per binder residue. Higher is more natural. |
-| `surf_hydroph`, `surf_hydroph_all`, `iface_hydroph` | Differentiable surface hydrophobicity: excluding the interface, over the whole binder, and the interface alone. |
 | `Target_AntiHotspot` | The anti-hotspot residues that were named. |
 | `n_AntiHotspotInterfaceResidues` | How many of them the design contacts. |
 | `AntiHotspotInterfaceFraction` | Share of the target-side interface sitting on them, measured on the relaxed structure. |

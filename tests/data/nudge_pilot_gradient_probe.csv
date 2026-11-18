@@ -1,7 +1,0 @@
-term,weight,n_samples,median_grad_share
-sap,0.3,28,0.1271625094
-sap,1.0,42,0.333918163
-off_epitope,0.3,41,0.01759772558
-off_epitope,1.0,38,0.04729723244
-buried_unsat,0.3,34,0.01225004934
-buried_unsat,1.0,38,0.01607597366

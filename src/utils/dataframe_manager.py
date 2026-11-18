@@ -97,15 +97,12 @@ class DataFrameManager:
             'TargetSettings', 'Filters', 'AdvancedSettings',
             # weight-0 monitoring metrics (all 3 interface objectives, raw scores)
             'iptm_score', 'ipsae_score', 'actifptm_score',
-            # ESM-2 sequence naturalness, mean log-likelihood per binder residue
-            # (higher = more natural). Empty unless use_esm_loss/use_esm_metric
-            # is on. NOTE: this list is positional -- it is zipped against the
-            # row built in BinderDesigner._save_trajectory_statistics, so a new
-            # label here needs a value appended at the same index there.
-            'esm_pll',
-            # Differentiable surface-hydrophobicity (soft analogue of the gated
-            # Surface_Hydrophobicity). Empty unless the term is registered.
-            'surf_hydroph', 'surf_hydroph_all', 'iface_hydroph',
+            # NOTE: this list is positional -- it is zipped against the row built
+            # in BinderDesigner._save_trajectory_statistics, so a new label here
+            # needs a value appended at the same index there.
+            #
+            # esm_pll and the *_hydroph columns were here; they came from the
+            # structural loss terms and went with them.
             # Anti-hotspots: the spec, the distogram contact probability the loss
             # term drives, and the same occupancy measured on the relaxed
             # structure by heavy-atom distance. Empty unless residues are named.

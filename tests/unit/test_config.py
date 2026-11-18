@@ -133,8 +133,13 @@ class TestAdvancedSettings:
             })
 
     def test_from_dict_names_a_near_miss(self):
-        with pytest.raises(ValueError, match="use_sap_loss"):
-            AdvancedSettings.from_dict({"use_sap_los": True})
+        with pytest.raises(ValueError, match="nudgempnn_terms"):
+            AdvancedSettings.from_dict({"nudgempnn_term": "hyd"})
+
+    def test_from_dict_explains_a_retired_key_instead_of_guessing(self):
+        """``use_sap_loss`` was real once; a near-miss suggestion would mislead."""
+        with pytest.raises(ValueError, match="structural loss terms"):
+            AdvancedSettings.from_dict({"use_sap_loss": True})
 
 
 class TestFilterSettings:

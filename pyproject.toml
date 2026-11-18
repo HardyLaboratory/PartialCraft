@@ -38,13 +38,9 @@ select = ["E", "W", "F", "I", "UP", "B", "C4", "SIM", "RET", "RUF"]
 #   functions/, bindcraft.py   BindCraft's original implementation, unchanged so a run on
 #                              that entry point reproduces upstream.
 #   src/ipsae.py               Dunbrack's ipsae.py v3, redistributed under its own terms.
-#   tools/nudge_metrics_lib.py A byte-for-byte copy of the pre-registered reference
-#                              implementation the differentiable nudge terms are validated
-#                              against. Editing it invalidates that comparison.
 "functions/*.py" = ["E", "W", "I", "UP", "B", "C4", "SIM", "RET", "RUF", "F401", "F403", "F405", "F841"]
 "bindcraft.py" = ["E", "W", "I", "UP", "B", "C4", "SIM", "RET", "RUF", "F401", "F403", "F405", "F841"]
 "src/ipsae.py" = ["E", "W", "I", "UP", "B", "C4", "SIM", "RET", "RUF", "F401", "F403", "F405", "F841"]
-"tools/nudge_metrics_lib.py" = ["E", "W", "I", "UP", "B", "C4", "SIM", "RET", "RUF", "F401", "F403", "F405", "F841"]
 
 # A suite that skips itself with `pytest.importorskip` has to call it before the import it
 # guards, which puts a module-level import below a statement.
@@ -60,5 +56,4 @@ exclude = [
     "functions/*.py",
     "bindcraft.py",
     "src/ipsae.py",
-    "tools/nudge_metrics_lib.py",
 ]

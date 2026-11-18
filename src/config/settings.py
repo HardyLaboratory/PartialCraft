@@ -348,6 +348,24 @@ DEFAULT_CONTACT_RADIUS = 20.0
 STEERING_RADIUS_CEILING = 12.0
 
 
+#: Shared explanations for the three groups retired with the developability terms.
+_STRUCTURAL = (
+    "removed with the structural loss terms: developability is no longer "
+    "steered during hallucination, because ProteinMPNN rewrites a median 63.4% "
+    "of the residues. Set nudgempnn_terms instead"
+)
+
+_ESM_LOSS = (
+    "removed with the structural loss terms. ESM-2 is a ProteinMPNN logit bias "
+    "now: add 'esm' to nudgempnn_terms and set nudgempnn_weight_esm"
+)
+
+_NUDGEMPNN = (
+    "moved to the nudgeMPNN package, which owns the measured weights. Name "
+    "terms in nudgempnn_terms and override a weight with "
+    "nudgempnn_weight_<term>; the masks and the band are no longer set here"
+)
+
 #: Keys that were once settings and are not any more, mapped to what to do instead.
 #: ``AdvancedSettings.from_dict`` rejects every key it does not define, and a retired
 #: key would otherwise be reported as a possible misspelling of whatever it happens to
@@ -367,6 +385,112 @@ RETIRED_SETTINGS = {
         "removed: it was never read. The mcmc and greedy algorithms take their "
         "mutation count from greedy_percentage, as ceil(length * pct / 100)"
     ),
+
+    # the sap term
+    "use_sap_loss": _STRUCTURAL,
+    "use_sap_metric": _STRUCTURAL,
+    "weights_sap": _STRUCTURAL,
+    "sap_radius": _STRUCTURAL,
+    "sap_neighbour_temperature": _STRUCTURAL,
+    "sap_exposure_midpoint": _STRUCTURAL,
+    "sap_exposure_scale": _STRUCTURAL,
+    "sap_softmax_temperature": _STRUCTURAL,
+    "sap_exclude_interface": _STRUCTURAL,
+    "sap_interface_cutoff": _STRUCTURAL,
+    "sap_trajectory_sd": _STRUCTURAL,
+    # the patch term
+    "use_patch_loss": _STRUCTURAL,
+    "use_patch_metric": _STRUCTURAL,
+    "weights_patch": _STRUCTURAL,
+    "patch_burial_midpoint": _STRUCTURAL,
+    "patch_burial_scale": _STRUCTURAL,
+    "patch_trajectory_sd": _STRUCTURAL,
+    # the off_epitope term
+    "use_off_epitope_loss": _STRUCTURAL,
+    "use_off_epitope_metric": _STRUCTURAL,
+    "weights_off_epitope": _STRUCTURAL,
+    "off_epitope_shell": _STRUCTURAL,
+    "off_epitope_contact_distance": _STRUCTURAL,
+    "off_epitope_trajectory_sd": _STRUCTURAL,
+    # the buried_unsat term
+    "use_buried_unsat_loss": _STRUCTURAL,
+    "use_buried_unsat_metric": _STRUCTURAL,
+    "weights_buried_unsat": _STRUCTURAL,
+    "buried_unsat_hbond_distance": _STRUCTURAL,
+    "buried_unsat_hbond_temperature": _STRUCTURAL,
+    "buried_unsat_burial_cutoff": _STRUCTURAL,
+    "buried_unsat_burial_temperature": _STRUCTURAL,
+    "buried_unsat_include_sidechain_partners": _STRUCTURAL,
+    "buried_unsat_include_sidechain_candidates": _STRUCTURAL,
+    "buried_unsat_normalise": _STRUCTURAL,
+    "buried_unsat_trajectory_sd": _STRUCTURAL,
+    # the cavity term
+    "use_core_packing_loss": _STRUCTURAL,
+    "use_core_packing_metric": _STRUCTURAL,
+    "weights_core_packing": _STRUCTURAL,
+    "core_packing_target_density": _STRUCTURAL,
+    "core_packing_core_cutoff": _STRUCTURAL,
+    "core_packing_core_temperature": _STRUCTURAL,
+    "core_packing_shortfall_temperature": _STRUCTURAL,
+    # the interface_occupancy term
+    "use_interface_occupancy_loss": _STRUCTURAL,
+    "use_interface_occupancy_metric": _STRUCTURAL,
+    "weights_interface_occupancy": _STRUCTURAL,
+    "interface_occupancy_reference": _STRUCTURAL,
+    "interface_occupancy_radius": _STRUCTURAL,
+    "interface_occupancy_temperature": _STRUCTURAL,
+    "interface_occupancy_deficit_temperature": _STRUCTURAL,
+    "interface_occupancy_interface_cutoff": _STRUCTURAL,
+    "interface_occupancy_interface_temperature": _STRUCTURAL,
+    # the surface_hydrophobicity term
+    "use_surface_hydrophobicity_loss": _STRUCTURAL,
+    "use_surface_hydrophobicity_metric": _STRUCTURAL,
+    "weights_surface_hydrophobicity": _STRUCTURAL,
+    "surface_hydrophobicity_temperature": _STRUCTURAL,
+    "surface_hydrophobicity_cutoff": _STRUCTURAL,
+    "surface_hydrophobicity_exclude_interface": _STRUCTURAL,
+    "surface_hydrophobicity_interface_cutoff": _STRUCTURAL,
+    # the ESM-2 naturalness loss
+    "use_esm_loss": _ESM_LOSS,
+    "use_esm_metric": _ESM_LOSS,
+    "weights_esm": _ESM_LOSS,
+    "esm_model": _ESM_LOSS,
+    "esm_weights_dir": _ESM_LOSS,
+    "esm_dtype": _ESM_LOSS,
+    "esm_pll_mode": _ESM_LOSS,
+    "esm_mask_fraction": _ESM_LOSS,
+    "esm_seq_source": _ESM_LOSS,
+    "esm_remat": _ESM_LOSS,
+    # the in-tree ProteinMPNN composition bias
+    "mpnn_bias_weight_charge": _NUDGEMPNN,
+    "mpnn_bias_mask_charge": _NUDGEMPNN,
+    "mpnn_bias_charge_target_low": _NUDGEMPNN,
+    "mpnn_bias_charge_target_high": _NUDGEMPNN,
+    "mpnn_bias_charge_scale": _NUDGEMPNN,
+    "mpnn_bias_charge_ph": _NUDGEMPNN,
+    "mpnn_bias_weight_pi": _NUDGEMPNN,
+    "mpnn_bias_mask_pi": _NUDGEMPNN,
+    "mpnn_bias_pi_avoid_low": _NUDGEMPNN,
+    "mpnn_bias_pi_avoid_high": _NUDGEMPNN,
+    "mpnn_bias_pi_scale": _NUDGEMPNN,
+    "mpnn_bias_pi_prefer": _NUDGEMPNN,
+    "mpnn_bias_weight_oxidation": _NUDGEMPNN,
+    "mpnn_bias_mask_oxidation": _NUDGEMPNN,
+    "mpnn_bias_weight_hydrophobicity": _NUDGEMPNN,
+    "mpnn_bias_mask_hydrophobicity": _NUDGEMPNN,
+    "mpnn_bias_weight_esm": _NUDGEMPNN,
+    "mpnn_bias_mask_esm": _NUDGEMPNN,
+    "mpnn_bias_esm_model": _NUDGEMPNN,
+    "mpnn_bias_esm_weights_dir": _NUDGEMPNN,
+    "mpnn_bias_esm_dtype": _NUDGEMPNN,
+    "mpnn_bias_esm_mode": _NUDGEMPNN,
+    "mpnn_bias_esm_floor": _NUDGEMPNN,
+    "mpnn_bias_temperature": _NUDGEMPNN,
+    "mpnn_bias_surface_cutoff": _NUDGEMPNN,
+    "mpnn_bias_interface_cutoff": _NUDGEMPNN,
+    "mpnn_motif_weight_deamidation": _NUDGEMPNN,
+    "mpnn_motif_weight_isomerisation": _NUDGEMPNN,
+    "mpnn_motif_weight_glycosylation": _NUDGEMPNN,
 }
 
 
@@ -537,305 +661,52 @@ class AdvancedSettings:
     # interface objective). Default "iptm" reproduces stock BindCraft.
     loss_objective: str = "iptm"
 
-    # ---- ESM-2 naturalness loss ------------------------------------------
-    # Differentiable pseudo-log-likelihood of the designed binder sequence
-    # under ESM-2, added as a hallucination loss term (see
-    # docs/esm2_naturalness_loss.md and src/design/esm_loss.py).
+    # ---- nudgeMPNN: the developability bias on ProteinMPNN's logits -----
+    # The terms and their measured weights belong to the external nudgeMPNN
+    # package; src/design/nudgempnn_bias.py is the adapter and its docstring is
+    # the reference. They bias ProteinMPNN's logits rather than the
+    # hallucination loss because ProteinMPNN rewrites a median 63.4% of the
+    # residues.
     #
-    # OFF BY DEFAULT and deliberately so. This term optimises the binder
-    # *monomer*'s sequence naturalness, which says nothing about the
-    # interface: it cannot raise binding affinity on its own, and at high
-    # weight it trades binding for naturalness, because de novo binders are
-    # legitimately less "natural" than evolved proteins. Use it as a weight
-    # sweep with the interface objective fixed, and judge on a held-out
-    # binding battery -- never on PLL, which is the optimised quantity.
+    # Empty is off: nothing is written to the model's inputs and sampling is
+    # ProteinMPNN's own computation bit for bit.
     #
-    # use_esm_metric alone (weight 0) is the recommended on-ramp: it logs
-    # naturalness per trajectory without steering anything.
-    use_esm_loss: bool = False
-    use_esm_metric: bool = False
-    weights_esm: float = 0.0
-
-    # Checkpoint to use. Larger is a better language model but costs a
-    # resident forward+backward pass next to AF2-multimer every step:
-    # 8M/35M/150M/650M/3B ~ 0.03/0.14/0.6/2.6/11.4 GB of float32 weights.
-    esm_model: str = "esm2_t33_650M_UR50D"
-    # Directory holding the converted <model>.npz/.json produced by
-    # tools/convert_esm2_weights.py. None -> $BINDCRAFT_ESM2_DIR, else
-    # <repo>/params/esm2_jax.
-    esm_weights_dir: str | None = None
-    # "float32" (reference-exact) or "bfloat16" (about half the memory).
-    esm_dtype: str = "float32"
-
-    # PLL estimator: "masked_subset" (default; random Bernoulli mask, one
-    # forward pass, scores masked positions -- the proper naturalness
-    # objective at affordable cost), "unmasked" (cheapest, weaker signal),
-    # or "masked_full" (exact masked-marginal, L forward passes; for
-    # metric-only scoring and validating the cheaper estimators).
-    esm_pll_mode: str = "masked_subset"
-    esm_mask_fraction: float = 0.15
-    # Which ColabDesign sequence representation to score. "soft" is the
-    # default because it is a softmax and therefore always a valid
-    # probability distribution; "pseudo" is what AF2 consumes but during the
-    # initial logits stage it is raw unnormalised logits.
-    esm_seq_source: str = "soft"
-    # Rematerialise ESM-2 blocks in the backward pass: less activation
-    # memory (which is what usually runs out beside AF2), ~1 extra forward
-    # of compute.
-    esm_remat: bool = True
-
-    # ---- Surface-hydrophobicity nudge -----------------------------------
-    # Differentiable analogue of the Surface_Hydrophobicity metric BindCraft
-    # gates on (fraction of surface residues that are apolar or F/W/Y, with
-    # "surface" from Rosetta's sidechain-neighbour LayerSelector). Validated
-    # against PyRosetta on 624 real designs: Pearson 0.961, MAE 0.015.
+    #   hyd  apolar residues on the exposed surface, off the interface  (3.0)
+    #   ox   exposed methionine and tryptophan                          (3.0)
+    #   chg  net charge outside -2..+2 e       (1.0, needs the sampler)
+    #   mot  NG/NS/NT, DG/DP, N-X-S/T sequons  (2.0, needs the sampler)
+    #   esm  what ESM-2 expects at each position   (no measured weight)
     #
-    # This is a NUDGE, not a gate. It is motivated by hydrophobicity being
-    # ORTHOGONAL to binding quality (Spearman +0.049), which is what makes
-    # movement along it cheap -- not by it predicting binding, which it does
-    # not. Judge it at MATCHED binding quality, never on pooled means.
-    #
-    # Costs no extra model: it is arithmetic on AF2's backbone coordinates and
-    # the soft sequence.
-    use_surface_hydrophobicity_loss: bool = False
-    use_surface_hydrophobicity_metric: bool = False
-    weights_surface_hydrophobicity: float = 0.0
-    # Softness of the surface-membership sigmoid. 0.25 gave the closest
-    # agreement with PyRosetta; 0 recovers the hard cutoff exactly.
-    surface_hydrophobicity_temperature: float = 0.25
-    # Burial below which a residue counts as surface (Rosetta default 2.0).
-    surface_hydrophobicity_cutoff: float = 2.0
-    # Exclude interface residues from the term. Default True: BindCraft's own
-    # metric is computed on the binder chain alone, so the interface face counts
-    # as surface and minimising it strips the hydrophobics that drive binding
-    # (measured: interface hydrophobicity -12.4 pts at weight 1.0, CI excluding
-    # zero). Masking targets aggregation-prone patches away from the binding
-    # site instead. Set False to reproduce the naive/unmasked behaviour.
-    surface_hydrophobicity_exclude_interface: bool = True
-    surface_hydrophobicity_interface_cutoff: float = 8.0
+    # The best measured pair is "hyd,mot". The sampler is selected automatically.
+    nudgempnn_terms: str = ""
 
-    # ---- Spatial aggregation propensity (SAP) ---------------------------
-    # Chennamsetty et al. (2009) patch hydrophobicity: per residue, the sum
-    # over spatial neighbours of relative side-chain exposure x glycine-centred
-    # Black & Mould hydrophobicity. The loss is a soft maximum, because
-    # aggregation is driven by the worst patch and not by a whole-chain mean.
-    #
-    # A SURROGATE for the reference statistic, not an implementation of it:
-    # relative SASA is replaced by a graded function of the shared
-    # sidechain-neighbour count and the 5 A side-chain-atom neighbourhood by a
-    # soft CB-CB shell. See src/design/sap_loss.py and
-    # docs/nudge_loss_terms.md for the measured agreement.
-    use_sap_loss: bool = False
-    use_sap_metric: bool = False
-    weights_sap: float = 0.0
+    # Logit units. None takes the measured weight; esm has none.
+    nudgempnn_weight_hyd: float | None = None
+    nudgempnn_weight_ox: float | None = None
+    nudgempnn_weight_chg: float | None = None
+    nudgempnn_weight_mot: float | None = None
+    nudgempnn_weight_esm: float | None = None
 
-    # Exposed surface mass of the binder, src/design/patch_loss.py. The two
-    # burial constants convert a sidechain-neighbour count into an exposure and
-    # are measured per pool; the defaults are the pooled median and half the
-    # interquartile range over the hallucinated poses of backbone-pool-20261003.
-    use_patch_loss: bool = False
-    use_patch_metric: bool = False
-    weights_patch: float = 0.0
-    patch_burial_midpoint: float = 1.621
-    patch_burial_scale: float = 1.085
-    patch_trajectory_sd: float = 1.0
-    # Soft CB-CB neighbourhood radius and its softness, angstrom.
-    sap_radius: float = 6.0
-    sap_neighbour_temperature: float = 1.5
-    # Burial count at which the graded exposure is 0.5, and its width.
-    sap_exposure_midpoint: float = 3.5
-    sap_exposure_scale: float = 0.75
-    # Temperature of the soft maximum over per-residue SAP.
-    sap_softmax_temperature: float = 0.15
-    # Drop interface residues from the quantity minimised. Default True for the
-    # same reason as the hydrophobicity term: the binding face is legitimately
-    # hydrophobic and legitimately exposed. The delivered-design endpoint is
-    # sap_max over the whole binder, so a patch on the binding face is out of
-    # this term's reach; both quantities are logged at weight 0.
-    sap_exclude_interface: bool = True
-    sap_interface_cutoff: float = 8.0
-    # The term is divided by this before the weight is applied, so a weight is
-    # in standard deviations of the term's own across-trajectory variation and
-    # means the same thing as the same weight on another term. Measured at the
-    # final hallucination iteration of the 12 instrumented PD-L1 trajectories of
-    # the nudge-sap-loss pilot. Not the reference metric's pool sd, which is
-    # 0.125 for sap_max on the 624-design nudge-screen pool.
-    sap_trajectory_sd: float = 0.2935
+    # Per-class overrides for "mot". Unset, each class takes the mot weight.
+    nudgempnn_motif_weight_deamidation: float | None = None   # NG / NS / NT
+    nudgempnn_motif_weight_isomerisation: float | None = None  # DG / DP
+    nudgempnn_motif_weight_glycosylation: float | None = None  # N-X-S/T, X != P
 
-    # ---- Off-epitope contact fraction -----------------------------------
-    # 1 - (binder-target contact on the epitope) / (all binder-target contact),
-    # read off the distogram contact map, so no extra AlphaFold2 call. The
-    # epitope is the hotspot set plus every target residue whose CA is within
-    # off_epitope_shell of a hotspot CA. Requires a hotspot set: the term
-    # raises rather than silently becoming a non-treatment.
-    use_off_epitope_loss: bool = False
-    use_off_epitope_metric: bool = False
-    weights_off_epitope: float = 0.0
-    off_epitope_shell: float = 8.0
-    off_epitope_contact_distance: float = 8.0
-    # As sap_trajectory_sd. Measured on the 12 instrumented PD-L1 trajectories
-    # of the nudge-epitope-loss pilot. Not the reference metric's pool sd, which
-    # is 0.128 for off_epitope_fraction on the 624-design nudge-screen pool.
-    off_epitope_trajectory_sd: float = 0.0552
+    # ESM-2 profile, for "esm". Convert the weights once with
+    # `python -m nudgempnn.esm.convert`, found through nudgempnn_esm_weights_dir
+    # or $NUDGEMPNN_ESM2_DIR. masked_full is L forward passes and the
+    # masked-marginal estimate; unmasked is one pass.
+    nudgempnn_esm_model: str = "esm2_t33_650M_UR50D"
+    nudgempnn_esm_weights_dir: str | None = None
+    nudgempnn_esm_dtype: str = "float32"
+    nudgempnn_esm_mode: str = "masked_full"
+    nudgempnn_esm_mask: str = "all"
+    nudgempnn_esm_floor: float = -8.0
 
-    # ---- Buried unpaired polar atoms ------------------------------------
-    # A soft count of polar atoms that are buried and have no polar partner of
-    # another residue within buried_unsat_hbond_distance. Candidates are
-    # backbone N and O, which AlphaFold2 places exactly, plus one side-chain
-    # pseudo-atom per residue on the CA->CB ray carrying the expected number of
-    # side-chain N/O atoms. That pseudo-atom is also a partner, which is what
-    # keeps a sequence gradient in the term.
-    #
-    # Measured Spearman +0.36 against the pre-registered geometric reference
-    # and +0.48 against PyRosetta's BuriedUnsatHbonds on the relaxed monomer.
-    # See docs/nudge_loss_terms.md.
-    use_buried_unsat_loss: bool = False
-    use_buried_unsat_metric: bool = False
-    weights_buried_unsat: float = 0.0
-    buried_unsat_hbond_distance: float = 3.5
-    buried_unsat_hbond_temperature: float = 0.4
-    buried_unsat_burial_cutoff: float = 4.0
-    buried_unsat_burial_temperature: float = 1.0
-    buried_unsat_include_sidechain_partners: bool = True
-    buried_unsat_include_sidechain_candidates: bool = True
-    # Divide the count by binder length, so one weight means the same thing
-    # across the 60-100 length band. The raw count is logged either way.
-    buried_unsat_normalise: bool = True
-    # As sap_trajectory_sd, and applied after the length division above.
-    # Measured on the 12 instrumented PD-L1 trajectories of the
-    # nudge-buried-polars-loss pilot. Not the reference metric's pool sd, which
-    # is 1.64 atoms for buried_unsat_polars on the 624-design nudge-screen pool.
-    buried_unsat_trajectory_sd: float = 0.00484
-
-    # ---- Core packing: cavity penalty -----------------------------------
-    # Mean shortfall of core residues below a target sidechain-neighbour
-    # density. The shortfall is one-sided so a well-packed residue contributes
-    # nothing, and core membership is taken under stop_gradient so the descent
-    # direction is to fill the void rather than to stop counting the residue as
-    # core.
-    #
-    # It does not track compute_packing_score on the binder monomer: measured
-    # Spearman +0.01 on 100 real designs, and no backbone summary tried reaches
-    # |rho| 0.15. BindCraft's PackStat column is a different quantity — the
-    # interface packstat of the relaxed complex — and was not measured. See
-    # docs/nudge_loss_terms.md.
-    use_core_packing_loss: bool = False
-    use_core_packing_metric: bool = False
-    weights_core_packing: float = 0.0
-    core_packing_target_density: float = 7.0
-    core_packing_core_cutoff: float = 5.2
-    core_packing_core_temperature: float = 0.75
-    core_packing_shortfall_temperature: float = 1.0
-
-    # ---- Interface interstitial occupancy --------------------------------
-    # The interface-weighted mean of softplus(n* - n_k), where n_k is a soft
-    # count of virtual CB centres within interface_occupancy_radius of residue
-    # k over both chains of the complex, and interface membership is the same
-    # soft cross-chain contact probability the hydrophobicity term uses. Taking
-    # the mean rather than the sum means a larger interface does not lower the
-    # penalty; the one-sided deficit means over-packing earns no credit.
-    #
-    # It is named for the occupancy statistic it computes, not for BindCraft's
-    # PackStat column. Measured agreement with that column is in
-    # docs/interface_occupancy.md.
-    use_interface_occupancy_loss: bool = False
-    use_interface_occupancy_metric: bool = False
-    weights_interface_occupancy: float = 0.0
-    # n*, the occupancy an interface residue is expected to reach. The median
-    # over interface residues of the 624-design phase-A pool of
-    # packstat-predictability, at the default radius and temperatures.
-    interface_occupancy_reference: float = 11.62
-    # Soft CB-CB neighbour shell the occupancy counts, angstrom, and its width.
-    interface_occupancy_radius: float = 8.0
-    interface_occupancy_temperature: float = 1.0
-    # Softness of the one-sided deficit, in occupancy units. At 1.0 the deficit
-    # is exactly softplus(n* - n_k).
-    interface_occupancy_deficit_temperature: float = 1.0
-    # Cross-chain contact cutoff and width defining interface membership.
-    interface_occupancy_interface_cutoff: float = 8.0
-    interface_occupancy_interface_temperature: float = 1.0
-
-    # ---- ProteinMPNN composition bias -----------------------------------
-    # Composition steering applied where it survives: ProteinMPNN rewrites a
-    # median 63.4% of the hallucinated residues, so a term attached to the
-    # hallucination loss does not reach the delivered design for any property
-    # that follows from residue identity (measured backbone->MPNN correlation:
-    # surface hydrophobicity -0.07, net charge -0.16, liability motifs +0.18).
-    # Shape is steered in hallucination; composition is steered here.
-    #
-    # All weights are in logit units and default to 0. At 0 the MPNN inputs are
-    # not touched and sampling is bit-for-bit the stock computation, which is
-    # what makes the control arm of a paired experiment valid.
-
-    # Per-position [L x 20] bias, added to the omit_AAs and fixed-position
-    # biases ColabDesign already puts in the same input.
-    #
-    # Net charge is the highest-value axis of the fifteen measured: best-of-20
-    # gain 3.84 elementary charges (1.55 SD), 59% of the variance still free
-    # once backbone and MPNN weight set are both fixed, and BindCraft has no
-    # filter, loss term or control on it anywhere. It is pushed only when the
-    # binder sits outside the band, in the direction that closes the gap.
-    mpnn_bias_weight_charge: float = 0.0
-    mpnn_bias_mask_charge: str = "non_interface"
-    mpnn_bias_charge_target_low: float = -6.0
-    mpnn_bias_charge_target_high: float = 0.0
-    mpnn_bias_charge_scale: float = 5.0
-    mpnn_bias_charge_ph: float = 7.4
-
-    # Isoelectric point, measured on the Bjellqvist titration curve and pushed OUT
-    # of a band around the formulation pH rather than toward a target, because
-    # solubility is worst where pI meets the buffer. The escape direction is
-    # "low" by default: an acidic binder is the conventional preference and it
-    # also moves away from the polyreactivity that a high positive charge
-    # carries.
-    mpnn_bias_weight_pi: float = 0.0
-    mpnn_bias_mask_pi: str = "non_interface"
-    mpnn_bias_pi_avoid_low: float = 6.4
-    mpnn_bias_pi_avoid_high: float = 8.4
-    mpnn_bias_pi_scale: float = 1.0
-    mpnn_bias_pi_prefer: str = "low"
-
-    # Oxidation-prone surface M/W: mean 1.72 per delivered design, only 18% of
-    # designs at zero, and single-residue, so a static bias covers it fully.
-    mpnn_bias_weight_oxidation: float = 0.0
-    mpnn_bias_mask_oxidation: str = "exposed"
-
-    mpnn_bias_weight_hydrophobicity: float = 0.0
-    mpnn_bias_mask_hydrophobicity: str = "exposed_non_interface"
-
-    # ESM-2 naturalness, as a per-position [L x 20] log-probability profile
-    # rather than a residue-space direction. The profile is computed once per
-    # trajectory on the sequence the backbone arrives with, in masked-marginal
-    # mode (L forward passes of the checkpoint). A context-aware form inside
-    # the decode loop would need one forward pass per position per sampled
-    # sequence and is not affordable; what the precomputed form does not
-    # capture is set out in src/design/esm_mpnn_bias.py.
-    #
-    # Default mask is "all": the endpoint is PLL over the whole binder and
-    # naturalness has no interface/non-interface asymmetry.
-    mpnn_bias_weight_esm: float = 0.0
-    mpnn_bias_mask_esm: str = "all"
-    mpnn_bias_esm_model: str = "esm2_t33_650M_UR50D"
-    mpnn_bias_esm_weights_dir: str | None = None
-    mpnn_bias_esm_dtype: str = "float32"
-    mpnn_bias_esm_mode: str = "masked_full"
-    # Floor on the centred log-probability, in logit units. ESM-2 assigns some
-    # residues around -20; unclipped and scaled by a weight, that would start
-    # to compete with the omit_AAs bias rather than nudge.
-    mpnn_bias_esm_floor: float = -8.0
-
-
-    # Masking geometry, shared with the hallucination-side term.
-    mpnn_bias_temperature: float = 0.25
-    mpnn_bias_surface_cutoff: float = 2.0
-    mpnn_bias_interface_cutoff: float = 8.0
-
-    # Context-aware bias: a static matrix cannot express a motif, because
-    # whether G at i+1 is a liability depends on what is placed at i. The
-    # member decoded last is penalised, so the decoding order stays random.
-    mpnn_motif_weight_deamidation: float = 0.0     # NG / NS / NT
-    mpnn_motif_weight_isomerisation: float = 0.0   # DG / DP
-    mpnn_motif_weight_glycosylation: float = 0.0   # N-X-S/T, X != P
+    # Masking geometry, shared by every term; these are the measured defaults.
+    nudgempnn_temperature: float = 0.25
+    nudgempnn_surface_cutoff: float = 2.0
+    nudgempnn_interface_cutoff: float = 8.0
 
     # Template settings
     rm_template_seq_design: bool = True
@@ -960,12 +831,9 @@ class AdvancedSettings:
         """Create AdvancedSettings from a settings dict, rejecting unknown keys.
 
         An unknown key used to be dropped without a word. Every optional term in
-        this fork is switched on by one, so ``use_sap_los: true`` beside
-        ``weights_sap: 1.5`` produced a run that completed normally with the term
-        off -- a treatment arm identical to its control, indistinguishable in the
-        outputs. ``docs/nudge_loss_terms.md`` records two pilots already voided by
-        silent non-treatments, and ``TargetSettings.from_dict`` has always raised on
-        a typo, so the two halves of the configuration disagreed about it.
+        this fork is switched on by one, so ``nudgempnn_term: hyd`` -- singular --
+        would complete normally with the bias off: a treatment arm identical to
+        its control. Two pilots were voided that way before this check existed.
         """
         valid_fields = {f.name for f in cls.__dataclass_fields__.values()}
         unknown = [k for k in data if k not in valid_fields]
@@ -1014,17 +882,14 @@ class AdvancedSettings:
             elif isinstance(advanced_settings["omit_AAs"], str):
                 advanced_settings["omit_AAs"] = advanced_settings["omit_AAs"].strip()
 
-        # Validate the ESM-2 naturalness-loss enums up front. These are only
-        # consumed deep inside a jitted loss callback, where a typo surfaces as
-        # a confusing trace-time error hours into a run.
-        _esm_choices = {
-            "esm_pll_mode": ("masked_subset", "unmasked", "masked_full"),
-            "esm_seq_source": ("soft", "pseudo", "hard"),
-            "esm_dtype": ("float32", "bfloat16"),
+        # Validate the enums up front. These are consumed deep inside a
+        # jitted callback, where a typo surfaces as a confusing trace-time
+        # error hours into a run.
+        _choices = {
             "anti_hotspot_strategy": ("auto", "off", "centroid", "hotspots"),
             "anti_hotspot_draw": ("fixed", "per_trajectory"),
         }
-        for key, allowed in _esm_choices.items():
+        for key, allowed in _choices.items():
             value = advanced_settings.get(key)
             if value is not None and value not in allowed:
                 raise ValueError(
@@ -1048,92 +913,69 @@ class AdvancedSettings:
                 f"stage_weight_multipliers."
             )
 
-        temp = advanced_settings.get("surface_hydrophobicity_temperature")
-        if temp is not None and float(temp) < 0:
-            raise ValueError(
-                f"surface_hydrophobicity_temperature must be >= 0, got {temp!r}"
-            )
-
-        # Validate the MPNN masking rules up front, for the same reason: a typo
-        # only surfaces once a trajectory reaches the MPNN stage.
-        _mask_rules = ("exposed_non_interface", "non_interface", "exposed",
-                       "buried", "interface", "all")
-        for key in ("mpnn_bias_mask_hydrophobicity", "mpnn_bias_mask_charge",
-                    "mpnn_bias_mask_oxidation", "mpnn_bias_mask_pi",
-                    "mpnn_bias_mask_esm"):
-            value = advanced_settings.get(key)
-            if value is not None and value not in _mask_rules:
+        # Validated up front: a typo here only surfaces once a trajectory
+        # reaches the MPNN stage, minutes of AlphaFold2 later.
+        terms = advanced_settings.get("nudgempnn_terms")
+        if terms:
+            try:
+                from nudgempnn import TERMS as _NUDGE_TERMS
+            except ImportError:            # not installed: the adapter says so
+                _NUDGE_TERMS = ("hyd", "ox", "chg", "mot", "esm")
+            named = [t.strip() for t in str(terms).replace(" ", ",").split(",")
+                     if t.strip()]
+            unknown = [t for t in named if t not in _NUDGE_TERMS]
+            if unknown:
                 raise ValueError(
-                    f"{key} must be one of {_mask_rules}, got {value!r}"
+                    f"nudgempnn_terms names unknown term(s) {unknown}; known: "
+                    f"{sorted(_NUDGE_TERMS)}"
+                )
+            if "esm" in named and not advanced_settings.get("nudgempnn_weight_esm"):
+                raise ValueError(
+                    "nudgempnn_terms includes 'esm', which has no measured "
+                    "weight -- it was not in the screen the other four terms "
+                    "were scored on. Set nudgempnn_weight_esm, or drop 'esm'."
                 )
 
-        for lo_key, hi_key in (("mpnn_bias_charge_target_low",
-                                "mpnn_bias_charge_target_high"),
-                               ("mpnn_bias_pi_avoid_low",
-                                "mpnn_bias_pi_avoid_high")):
-            low = advanced_settings.get(lo_key)
-            high = advanced_settings.get(hi_key)
-            if low is not None and high is not None and float(low) > float(high):
-                raise ValueError(
-                    f"{lo_key} ({low!r}) is above {hi_key} ({high!r})"
-                )
-
-        prefer = advanced_settings.get("mpnn_bias_pi_prefer")
-        if prefer is not None and prefer not in ("low", "high", "nearest"):
-            raise ValueError(
-                f"mpnn_bias_pi_prefer must be one of ('low', 'high', "
-                f"'nearest'), got {prefer!r}"
-            )
-
-        mode = advanced_settings.get("mpnn_bias_esm_mode")
-        if mode is not None and mode not in ("masked_full", "unmasked"):
-            raise ValueError(
-                "mpnn_bias_esm_mode must be one of ('masked_full', 'unmasked'), "
-                f"got {mode!r}. 'masked_subset' scores only a random subset of "
-                "positions and cannot produce a complete profile."
-            )
-
-        dtype = advanced_settings.get("mpnn_bias_esm_dtype")
-        if dtype is not None and dtype not in ("float32", "bfloat16"):
-            raise ValueError(
-                f"mpnn_bias_esm_dtype must be one of ('float32', 'bfloat16'), "
-                f"got {dtype!r}"
-            )
-
-        # The four H3 developability terms. Each is a positive weight on a
-        # quantity that is minimised, so a negative weight would steer the
-        # design the wrong way without any other symptom.
-        for key in ("weights_sap", "weights_off_epitope", "weights_buried_unsat",
-                    "weights_core_packing", "weights_patch"):
+        # A weight is a positive strength on a quantity being discouraged.
+        for key in ("nudgempnn_weight_hyd", "nudgempnn_weight_ox",
+                    "nudgempnn_weight_chg", "nudgempnn_weight_mot",
+                    "nudgempnn_weight_esm",
+                    "nudgempnn_motif_weight_deamidation",
+                    "nudgempnn_motif_weight_isomerisation",
+                    "nudgempnn_motif_weight_glycosylation"):
             value = advanced_settings.get(key)
             if value is not None and float(value) < 0:
                 raise ValueError(f"{key} must be >= 0, got {value!r}")
 
-        for key in ("sap_neighbour_temperature", "sap_exposure_scale",
-                    "sap_softmax_temperature", "buried_unsat_hbond_temperature",
-                    "buried_unsat_burial_temperature",
-                    "core_packing_core_temperature",
-                    "core_packing_shortfall_temperature",
-                    "sap_trajectory_sd", "off_epitope_trajectory_sd",
-                    "buried_unsat_trajectory_sd", "patch_burial_scale",
-                    "patch_trajectory_sd"):
+        _mask_rules = ("exposed_non_interface", "non_interface", "exposed",
+                       "buried", "interface", "all")
+        mask = advanced_settings.get("nudgempnn_esm_mask")
+        if mask is not None and mask not in _mask_rules:
+            raise ValueError(
+                f"nudgempnn_esm_mask must be one of {_mask_rules}, got {mask!r}"
+            )
+
+        mode = advanced_settings.get("nudgempnn_esm_mode")
+        if mode is not None and mode not in ("masked_full", "unmasked"):
+            raise ValueError(
+                "nudgempnn_esm_mode must be one of ('masked_full', "
+                f"'unmasked'), got {mode!r}. 'masked_subset' scores only a "
+                "random subset of positions and cannot produce a complete "
+                "profile."
+            )
+
+        dtype = advanced_settings.get("nudgempnn_esm_dtype")
+        if dtype is not None and dtype not in ("float32", "bfloat16"):
+            raise ValueError(
+                f"nudgempnn_esm_dtype must be one of ('float32', 'bfloat16'), "
+                f"got {dtype!r}"
+            )
+
+        for key in ("nudgempnn_temperature", "nudgempnn_surface_cutoff",
+                    "nudgempnn_interface_cutoff"):
             value = advanced_settings.get(key)
             if value is not None and float(value) <= 0:
                 raise ValueError(f"{key} must be > 0, got {value!r}")
-
-        frac = advanced_settings.get("esm_mask_fraction")
-        if frac is not None and not (0.0 < float(frac) <= 1.0):
-            raise ValueError(
-                f"esm_mask_fraction must be in (0, 1], got {frac!r}"
-            )
-
-        if advanced_settings.get("use_esm_loss") and not advanced_settings.get("weights_esm"):
-            print(
-                "WARNING: use_esm_loss is true but weights_esm is 0 -- the ESM-2 "
-                "naturalness term will be computed (and paid for) without "
-                "steering the design. Set use_esm_metric instead if that is what "
-                "you meant."
-            )
 
         return advanced_settings
 

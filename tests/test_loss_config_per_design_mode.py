@@ -155,20 +155,11 @@ def registrar():
             self.af_model = types.SimpleNamespace(
                 opt={"weights": dict(PROTOCOL_WEIGHTS), "con": {}, "i_con": {}})
 
-        def _register_esm_naturalness(self):
-            registered.append("esm")
-
-        def _register_surface_hydrophobicity(self):
-            registered.append("surface_hydrophobicity")
-
         def _register_anti_hotspot_centroid(self, _settings):
             registered.append("anti_hotspot_centroid")
 
         def _register_anti_hotspot_penalty(self, _settings):
             registered.append("anti_hotspot_penalty")
-
-        def _register_developability_terms(self):
-            registered.append("developability")
 
     Generator.registered = registered
     return Generator
@@ -244,13 +235,16 @@ def test_the_partial_protocol_weights_are_overridden_where_a_setting_names_them(
         assert weights[key] == value, f"{key} must survive"
 
 
-def test_the_nudge_terms_are_offered_every_mode(registrar):
-    """The registrars run unconditionally; each decides for itself from its switch."""
+def test_the_optional_terms_are_offered_every_mode(registrar):
+    """The registrars run unconditionally; each decides from its own switch.
+
+    The developability registrars went with the structural loss terms, leaving
+    the anti-hotspot ones.
+    """
     gen = registrar(_settings())
     gen._register_loss_terms(types.SimpleNamespace(), helicity_value=0.0)
 
-    for name in ("esm", "surface_hydrophobicity", "anti_hotspot_centroid",
-                 "anti_hotspot_penalty", "developability"):
+    for name in ("anti_hotspot_centroid", "anti_hotspot_penalty"):
         assert name in gen.registered
 
 
@@ -264,13 +258,10 @@ def partial_guard():
     class Generator:
         _check = namespace["_check_partial_loss_terms_available"]
 
-        def __init__(self, strategy="auto", penalty=0.0,
-                     off_epitope_loss=False, off_epitope_metric=False):
+        def __init__(self, strategy="auto", penalty=0.0):
             self.advanced_settings = types.SimpleNamespace(
                 anti_hotspot_strategy=strategy,
-                weights_anti_hotspot_penalty=penalty,
-                use_off_epitope_loss=off_epitope_loss,
-                use_off_epitope_metric=off_epitope_metric)
+                weights_anti_hotspot_penalty=penalty)
 
         def run(self, residues="", hotspots=None):
             return Generator._check(
@@ -290,17 +281,6 @@ def test_the_guard_runs_before_the_model_is_built():
     assert guard[0].lineno < min(n.lineno for n in build), (
         "the availability check must run before clear_mem / the model build, or a "
         "configuration error costs a model build once per trajectory")
-
-
-@pytest.mark.parametrize("loss,metric", [(True, False), (False, True)])
-def test_off_epitope_without_hotspots_is_refused(partial_guard, loss, metric):
-    """The epitope is undefined without them, so the term would be identically zero."""
-    with pytest.raises(ValueError, match="needs target_hotspot_residues"):
-        partial_guard(off_epitope_loss=loss, off_epitope_metric=metric).run(hotspots=None)
-
-
-def test_off_epitope_with_hotspots_is_allowed(partial_guard):
-    partial_guard(off_epitope_loss=True).run(hotspots="A56,A58")
 
 
 def test_the_partial_path_passes_hotspots_to_prep():

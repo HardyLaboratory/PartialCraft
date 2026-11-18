@@ -83,8 +83,8 @@ def test_insert_row_writes_values_under_the_right_columns(csv_with_header, dfm):
 def test_insert_row_rejects_a_missing_column(csv_with_header, dfm):
     path, labels = csv_with_header
     row = dict.fromkeys(labels, 1)
-    del row["esm_pll"]
-    with pytest.raises(ValueError, match="esm_pll"):
+    del row["iptm_score"]
+    with pytest.raises(ValueError, match="iptm_score"):
         dfm.DataFrameManager.insert_row(path, row)
 
 
@@ -152,7 +152,14 @@ def test_trajectory_row_covers_exactly_the_declared_labels(dfm):
     assert len(keys) == len(set(keys)), "trajectory_row has duplicate keys"
 
 
-def test_esm_pll_is_a_trajectory_column(dfm):
-    """The naturalness metric has to reach the CSV or the weight-0 on-ramp is useless."""
+def test_the_weight_zero_monitoring_columns_reach_the_csv(dfm):
+    """A metric that does not reach the CSV makes the weight-0 on-ramp useless.
+
+    ``esm_pll`` and the three ``*_hydroph`` columns were checked here. They came
+    from the structural developability terms and went with them; the bias that
+    replaced those acts at the ProteinMPNN stage, which has no trajectory log.
+    """
     labels = dfm.DataFrameManager.generate_dataframe_labels()[0]
-    assert "esm_pll" in labels
+    for column in ("iptm_score", "ipsae_score", "actifptm_score",
+                   "clash_rep", "tgt_excl", "tgt_anch"):
+        assert column in labels

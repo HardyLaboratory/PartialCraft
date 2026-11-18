@@ -42,9 +42,11 @@
 : A set of binder residues held at their input coordinates and sequence through a design.
   Named by `positions`. Motif retained means the exact sequence was retained.
 
-**nudge term**
-: A loss term for a property other than binding, meant to move a design along a direction
-  that is close to orthogonal to binding quality and therefore cheap to move along.
+**nudgeMPNN**
+: The package that holds this project's developability terms. They are biases added to
+  ProteinMPNN's output logits, not losses on the hallucination trajectory, because
+  ProteinMPNN rewrites most of the sequence the trajectory produced. See
+  [nudgeMPNN](nudgempnn.md).
 
 **partial hallucination**
 : Designing a binder that keeps named segments of an existing one and rebuilds the rest.
@@ -59,10 +61,6 @@
 
 **PyRosetta**
 : The licensed Python interface to Rosetta. It relaxes and scores every design here.
-
-**SAP**
-: Spatial aggregation propensity, a patch-hydrophobicity statistic from Chennamsetty et
-  al. (2009).
 
 **terminal extension**
 : New residues added before the first fixed segment or after the last, growing a binder

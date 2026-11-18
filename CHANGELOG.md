@@ -24,9 +24,14 @@ pull request it arrived in.
 
 - The interface objective is selectable: `loss_objective` drives i-pTM, ipSAE or
   actifpTM, and all three are recorded whichever one is driven.
-- Nudge terms: surface hydrophobicity, spatial aggregation propensity, off-epitope
-  contact, buried unpaired polar atoms, core packing, interface occupancy.
-- ESM-2 sequence naturalness, as a differentiable pseudo-log-likelihood.
+- The structural developability terms -- surface hydrophobicity, spatial aggregation
+  propensity, off-epitope contact, buried unpaired polar atoms, core packing, interface
+  occupancy and the ESM-2 naturalness loss -- were added to this loss and have since been
+  **removed** from it. ProteinMPNN rewrites a median 63.4% of the residues, so a property
+  that follows from residue identity did not reach the delivered design. They are biases
+  on ProteinMPNN's logits now, in the nudgeMPNN package; see `docs/nudgempnn.md`. Every
+  setting they used is registered in `RETIRED_SETTINGS`, so an old configuration file is
+  refused rather than silently honoured.
 - Steric repulsion between binder and target on the partial-hallucination path.
 - Anti-hotspots: target residues a binder should not bind, as an attraction term that
   relocates the binder and a repulsion term that does not do so on its own (#46).
@@ -74,8 +79,8 @@ pull request it arrived in.
   tree is dirty, and per function whether it comes from this repository's partial copy of
   ColabDesign or from the installed package.
 - Monitoring columns in `trajectory_stats.csv` for all three interface objectives, the
-  ESM-2 likelihood, the hydrophobicity terms, the anti-hotspot occupancy and the steric
-  terms.
+  anti-hotspot occupancy and the steric terms. The ESM-2 and hydrophobicity columns went
+  with the terms that produced them.
 - `src/ipsae.py`, a stand-alone implementation of the ipSAE score.
 - Trajectory checkpoints, and a JAX compilation cache that persists across runs.
 - Continuous integration: `ruff` and the unit suites on every pull request.

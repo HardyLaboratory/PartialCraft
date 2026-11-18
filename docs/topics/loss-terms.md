@@ -61,42 +61,27 @@ Registered only on the partial-hallucination path, so de novo and redesign are u
   interface intact but makes the binder's pose in the full-target frame
   under-determined; this is what puts the pose back.
 
-## Nudge terms
+## Developability terms
 
-Each of these has a `use_X_loss` switch, a `use_X_metric` switch that records the value
-without steering, and a `weights_X` weight. [Nudge loss terms](../nudge_loss_terms.md)
-carries the derivations and the measured agreement with the reference statistics.
+They are not here any more, and they are not losses any more.
 
-`use_surface_hydrophobicity_loss`
-: The fraction of the binder's surface that is apolar or F/W/Y, as a differentiable
-  analogue of the `Surface_Hydrophobicity` metric the filters gate on. Validated against
-  PyRosetta on 624 designs: Pearson 0.961, MAE 0.015. Interface residues are excluded by
-  default, because including them strips the hydrophobics that drive binding.
+Surface hydrophobicity, SAP, off-epitope contact, buried unpaired polars, the
+cavity penalty, the interstitial-occupancy deficit and ESM-2 naturalness were all
+steered during hallucination. ProteinMPNN then rewrote a median 63.4% of the
+residues, so a property that follows from *which residue is where* did not reach
+the delivered design: the measured backbone-to-ProteinMPNN correlations are +0.31
+for aggregation-prone patches, +0.18 for liability motifs and **-0.07 for surface
+hydrophobicity**.
 
-`use_sap_loss`
-: Spatial aggregation propensity (Chennamsetty et al., 2009), as a soft maximum over
-  per-residue patch hydrophobicity, because aggregation is driven by the worst patch and
-  not by a chain mean. A surrogate for the reference statistic, not an implementation of
-  it: relative SASA is replaced by a graded neighbour count.
+Hallucination is the hook for shape; ProteinMPNN is the hook for composition. The
+terms moved to the second hook, as biases on ProteinMPNN's logits, and out of this
+repository into [nudgeMPNN](https://github.com/HardyLaboratory/NudgeMPNN). Set
+them with `nudgempnn_terms` -- see [nudgeMPNN](../nudgempnn.md) and
+[ProteinMPNN](mpnn.md).
 
-`use_off_epitope_loss`
-: The share of binder contact that lands away from the named epitope.
-
-`use_buried_unsat_loss`
-: Buried polar atoms with no hydrogen-bond partner.
-
-`use_core_packing_loss`
-: A cavity penalty on under-packed core.
-
-`use_interface_occupancy_loss`
-: The interstitial-occupancy deficit at the interface. See
-  [interface occupancy](../interface_occupancy.md).
-
-`use_esm_loss`
-: The pseudo-log-likelihood of the binder sequence under ESM-2. This optimises the
-  *monomer*'s sequence naturalness, which says nothing about the interface: it cannot
-  raise affinity on its own, and at high weight it trades binding for naturalness. Use
-  `use_esm_metric` alone first. See [ESM-2 naturalness loss](../esm2_naturalness_loss.md).
+Every setting they used is registered in `RETIRED_SETTINGS`, so a configuration
+file that still carries one is refused with what to set instead, rather than
+loading cleanly and steering nothing.
 
 ## Anti-hotspots
 

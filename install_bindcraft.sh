@@ -108,6 +108,17 @@ command -v git >/dev/null 2>&1 || { echo -e "Error: git is required to install C
 pip3 install 'colabdesign @ git+https://github.com/sokrypton/ColabDesign.git@e31a56fe1d9b4de25c8697f3a28b75892941cc72' --no-deps || { echo -e "Error: Failed to install ColabDesign"; exit 1; }
 python -c "import colabdesign" >/dev/null 2>&1 || { echo -e "Error: colabdesign module not found after installation"; exit 1; }
 
+# install nudgeMPNN
+# The developability terms: biases added to ProteinMPNN's output logits. ProteinMPNN itself is
+# unmodified and nothing is retrained, so this ships no weights. The patched decode loop needs
+# jax, haiku and ColabDesign, which are already installed above, so no extra is requested here.
+# The optional `esm` term additionally needs a converted ESM-2 checkpoint, produced once with
+# `python -m nudgempnn.esm.convert`; it is not downloaded here because it is 2.6 GB and off by
+# default.
+echo -e "Installing nudgeMPNN\n"
+pip3 install 'nudgeMPNN @ git+https://github.com/HardyLaboratory/NudgeMPNN.git' --no-deps || { echo -e "Error: Failed to install nudgeMPNN"; exit 1; }
+python -c "import nudgempnn" >/dev/null 2>&1 || { echo -e "Error: nudgempnn module not found after installation"; exit 1; }
+
 # AlphaFold2 weights
 echo -e "Downloading AlphaFold2 model weights \n"
 params_dir="${install_dir}/params"

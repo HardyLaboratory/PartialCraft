@@ -45,8 +45,9 @@ and anti-hotspots. Each has a metric-only twin that records the value at weight 
 - A motif supplied by partial hallucination or redesign is withheld from ProteinMPNN.
   Before this it was withheld only where its residues happened to fall at the interface.
 - `src/scoring/motif_fidelity.py` measures how much of a motif survived.
-- Charge and ESM-2 biases can be applied to ProteinMPNN's logits. See
-  [composition bias](../mpnn_composition_bias.md).
+- Developability terms are biases on ProteinMPNN's logits rather than hallucination
+  losses, and they live in the [nudgeMPNN](https://github.com/HardyLaboratory/NudgeMPNN)
+  package. See [nudgeMPNN](../nudgempnn.md).
 
 ## Seeding a trajectory
 
