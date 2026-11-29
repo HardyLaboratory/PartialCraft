@@ -4,7 +4,7 @@ A standalone protein design tool inspired and built from [BindCraft](https://git
 
 PartialCraft adds design modes starting from an existing binder, as well as describes new loss terms and the modular architecture supports further changes made for new protein design applications.
 
-<img src="partial_pineline.png" height="600">
+<img src="partial_pipeline.png" height="600">
 
 
 The pipeline itself is BindCraft's: AlphaFold2 hallucination designs a backbone against a target, ProteinMPNN writes a sequence for it, AlphaFold2 predicts the result, and PyRosetta scores the interface. **Read the [BindCraft wiki](https://github.com/martinpacesa/BindCraft/wiki/De-novo-binder-design-with-BindCraft)
