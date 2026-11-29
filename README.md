@@ -1,45 +1,45 @@
-# mod-bindcraft
+# PartialCraft
 
-A fork of [BindCraft](https://github.com/martinpacesa/BindCraft) (Pacesa et al.) that adds
-design modes starting from an existing binder, and loss terms that state a property of a
-design beyond "it binds".
+A standalone protein design tool inspired and built from [BindCraft](https://github.com/martinpacesa/BindCraft) (Pacesa et al.) and ColabDesign.
 
-<img src="pipeline.png" height="200">
+PartialCraft adds design modes starting from an existing binder, as well as describes new loss terms and the modular architecture supports further changes made for new protein design applications.
 
-<sup>_Pipeline figure from [BindCraft](https://github.com/martinpacesa/BindCraft)._</sup>
+<img src="partial_pineline.png" height="600">
 
-The pipeline itself is BindCraft's: AlphaFold2 hallucination designs a backbone against a
-target, ProteinMPNN writes a sequence for it, AlphaFold2 predicts the result, and PyRosetta
-scores the interface. **Read the [BindCraft wiki](https://github.com/martinpacesa/BindCraft/wiki/De-novo-binder-design-with-BindCraft)
-for how that works and how to choose a target.** This README covers only what differs here.
 
-Everything this fork adds is off by default: a run with the shipped advanced settings and a
-de novo target file does what BindCraft does.
+The pipeline itself is BindCraft's: AlphaFold2 hallucination designs a backbone against a target, ProteinMPNN writes a sequence for it, AlphaFold2 predicts the result, and PyRosetta scores the interface. **Read the [BindCraft wiki](https://github.com/martinpacesa/BindCraft/wiki/De-novo-binder-design-with-BindCraft)
+for how that works and how to choose a target.** We also use [NudgeMPNN](https://github.com/HardyLaboratory/NudgeMPNN) to allow bias towards biochemical and biophysical properties.
+
+Everything this fork adds is off by default: a run with the shipped advanced settings and a de novo target file does what BindCraft does; with the performance and modularity improvements.
 
 📖 **[Full documentation](https://ben-silke.github.io/mod-bindcraft/)**
 
 ## Table of Contents
 
-- [Installation](#install)
-- [Running a design](#run)
-- [What this fork adds](#adds)
-  - [Design modes](#modes)
-  - [Loss terms](#loss)
-  - [ProteinMPNN](#mpnn)
-  - [Reporting](#reporting)
-- [Settings](#settings)
-- [Filtering designs](#filters)
-- [What a run writes](#outputs)
-- [Appendices](#append)
-  - [Known limitations](#limitations)
-  - [Relationship to upstream BindCraft](#upstream)
-  - [Contributing](#contributing)
-  - [Citations](#citations)
-  - [Licence](#licence)
+- [PartialCraft](#partialcraft)
+  - [Table of Contents](#table-of-contents)
+  - [Installation ](#installation-)
+  - [Running a design ](#running-a-design-)
+  - [What this fork adds ](#what-this-fork-adds-)
+    - [Design modes ](#design-modes-)
+    - [Loss terms ](#loss-terms-)
+    - [ProteinMPNN ](#proteinmpnn-)
+    - [Reporting ](#reporting-)
+  - [Settings ](#settings-)
+  - [Filtering designs ](#filtering-designs-)
+  - [What a run writes ](#what-a-run-writes-)
+  - [Appendices ](#appendices-)
+    - [Known limitations ](#known-limitations-)
+    - [Relationship to upstream BindCraft ](#relationship-to-upstream-bindcraft-)
+    - [Contributing ](#contributing-)
+    - [Citations ](#citations-)
+    - [Licence ](#licence-)
 
 ## Installation <a name="install"></a>
 
-mod-bindcraft needs an NVIDIA GPU, and PyRosetta, which is free for academic use and
+Installation can also be performed through [ProteinDJ](https://github.com/HardyLaboratory/proteindj).
+
+PartialCraft needs an NVIDIA GPU, and PyRosetta, which is free for academic use and
 licensed for commercial use. 32 GB of GPU memory is comfortable; a large target and a long
 binder can exceed a smaller card.
 
@@ -53,12 +53,10 @@ The installer is BindCraft's, with one change: ColabDesign is pinned to the comm
 `src/custom_design/colabdesign` was forked from, rather than taken from its default branch.
 That partial copy patches individual files and inherits the rest through the model class's
 method resolution order, so both halves have to come from one upstream state. It builds a
-conda environment
-named `BindCraft`, installs PyRosetta from `conda.graylab.jhu.edu`, and downloads the
+conda environment named `BindCraft`, installs PyRosetta from `conda.graylab.jhu.edu`, and downloads the
 AlphaFold2 parameters into `params/` (about 5.3 GB).
 
-Pass the CUDA version your driver supports. Left blank, conda picks one, and it picks wrong
-often enough to be worth naming. `--pkg_manager mamba` resolves the environment
+Pass the CUDA version your driver supports. `--pkg_manager mamba` also resolves the environment
 considerably faster than conda.
 
 Check the install found the GPU:
@@ -222,15 +220,14 @@ which is what makes a preempted job safe to requeue.
 ### Known limitations <a name="limitations"></a>
 
 - Settings do not transfer between targets. Iteration counts, weights and filter thresholds
-  often need adjusting, and site selection matters more than any of them.
+  often need adjusting. Site selection also often matters more than any of them.
 - AlphaFold2 designs hydrophobic interfaces better than hydrophilic ones.
 - Trajectories sometimes come out deformed. This is normal for AF2 multimer design and such
   trajectories are detected and discarded.
 - i-pTM ranks designs by confidence that they bind at all, not by affinity. Screen more
-  designs rather than ranking harder.
+  designs rather than ranking harder. Our data suggest using PyRosetta filters can improve 
 - The added loss terms are measured on a small number of targets. Each page in
-  [the documentation](https://ben-silke.github.io/mod-bindcraft/) states what was measured
-  and what was not.
+  [the documentation](https://ben-silke.github.io/mod-bindcraft/) describes these. Also, our preprint contains all the analysis.
 
 ### Relationship to upstream BindCraft <a name="upstream"></a>
 
