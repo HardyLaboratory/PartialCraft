@@ -1,0 +1,34 @@
+{
+    "Average_Binder_RMSD": {
+        "threshold": null,
+        "higher": false
+    },
+    "Average_Surface_Hydrophobicity": {
+        "threshold": 0.238,
+        "higher": false
+    },
+    "Average_dSASA": {
+        "threshold": 968,
+        "higher": true
+    },
+    "Average_i_pAE": {
+        "threshold": 0.632,
+        "higher": false
+    },
+    "Average_i_pTM": {
+        "threshold": null,
+        "higher": true
+    },
+    "Average_n_InterfaceResidues": {
+        "threshold": null,
+        "higher": true
+    },
+    "Average_pLDDT": {
+        "threshold": null,
+        "higher": true
+    },
+    "Average_pTM": {
+        "threshold": null,
+        "higher": true
+    }
+}
