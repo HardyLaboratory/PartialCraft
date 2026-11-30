@@ -14,6 +14,10 @@ jobs:
   unit:
     name: unit tests
     runs-on: ubuntu-latest
+    # Read in the step's `if`: the secrets context is not available there, and an unset
+    # secret arrives as the empty string.
+    env:
+      NUDGEMPNN_TOKEN: ${{ secrets.NUDGEMPNN_TOKEN }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -22,6 +26,15 @@ jobs:
           cache: pip
           cache-dependency-path: requirements-ci.txt
       - run: pip install -r requirements-ci.txt
+
+      # nudgeMPNN is a private repository, so it cannot be a line in requirements-ci.txt --
+      # pip's clone has no credential and the whole install fails. Add a read-only token for
+      # HardyLaboratory/NudgeMPNN as the NUDGEMPNN_TOKEN secret and the two suites that
+      # import it run here; with no secret they skip themselves and `-rs` says so. The token
+      # is expanded by the shell, not interpolated into the command line.
+      - name: Install nudgeMPNN
+        if: env.NUDGEMPNN_TOKEN != ''
+        run: pip install "nudgeMPNN @ git+https://x-access-token:${NUDGEMPNN_TOKEN}@github.com/HardyLaboratory/NudgeMPNN.git"
 
       # No suite is excluded by name. Three of them reach PyRosetta -- licensed, not on
       # PyPI, absent from a hosted runner -- and each skips itself with
