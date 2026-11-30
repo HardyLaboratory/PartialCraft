@@ -204,29 +204,3 @@ class MPNNOptimizer:
                 self.design_paths["MPNN/Sequences"]
             )
 
-    def create_mpnn_design_dict(
-        self,
-        design_name: str,
-        mpnn_sequences: list[dict[str, any]]
-    ) -> dict[str, dict[str, any]]:
-        """
-        Create dictionary of MPNN designs
-
-        Args:
-            design_name: Base design name
-            mpnn_sequences: List of MPNN sequences
-
-        Returns:
-            Dictionary mapping design names to sequence data
-        """
-        mpnn_dict = {}
-
-        for idx, mpnn_sequence in enumerate(mpnn_sequences, start=1):
-            mpnn_design_name = f"{design_name}_mpnn{idx}"
-            mpnn_dict[mpnn_design_name] = {
-                'seq': mpnn_sequence['seq'],
-                'score': round(mpnn_sequence['score'], 2),
-                'seqid': round(mpnn_sequence['seqid'], 2)
-            }
-
-        return mpnn_dict

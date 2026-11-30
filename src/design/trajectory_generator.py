@@ -857,16 +857,30 @@ class TrajectoryGenerator:
             print(f"Positions to redesign: {trajectory_settings.positions}")
             print(f"fix_seq: {self.advanced_settings.fix_seq}")
 
+        # This protocol cannot hold positions, so accepting them would be a lie. The
+        # model is built with protocol="binder", which dispatches to _prep_binder --
+        # whose signature has no `pos` and no `fix_seq`, so both vanish into **kwargs,
+        # and which never sets opt["fix_pos"]. BinderDesigner._motif_positions then finds
+        # nothing to withhold and returns "", so ProteinMPNN rewrites the motif too:
+        # every named position was redesigned by both stages, with no error and no log
+        # line. Refuse it here, as the partial path already refuses a missing `positions`
+        # (tests/unit/test_partial_positions_required.py).
+        if trajectory_settings.positions:
+            raise ValueError(
+                "design_mode 'binder_redesign' cannot hold `positions` fixed: its "
+                "AlphaFold2 protocol has no fixed-position support, so the residues "
+                f"named ({trajectory_settings.positions!r}) would be redesigned by both "
+                "AlphaFold2 and ProteinMPNN while appearing to be held. Use design_mode "
+                "'partial' to hold named segments, or remove `positions` to redesign the "
+                "whole binder."
+            )
+
         self._resolve_anti_hotspot_settings(trajectory_settings)
 
         self.af_model.prep_inputs(
             pdb_filename=starting_pdb,
             chain=chain,
             binder_chain=binder_chain,
-            pos=','.join(
-                f'{binder_chain}{r.strip()}' if not r.strip()[0].isalpha() else r.strip()
-                for r in trajectory_settings.positions.split(',')
-            ) if trajectory_settings.positions else None,
             seed=seed,
             fix_seq=self.advanced_settings.fix_seq,
             rm_aa=omit_aas,

@@ -25,11 +25,12 @@ class FilterEngine:
     def validate_filter_labels(self, design_labels: list[str]) -> None:
         """Reject filter keys that name no column of the design table.
 
-        ``check_filters`` reads each value with ``mpnn_dict.get(label)`` and skips on
-        ``None``, which is correct for a column a given design has no value for. It also
-        means a key that matches no column at all never fires, so a typo in a filters
-        file, or a column renamed in the code, silently accepts every design against that
-        threshold. This is called once, before the design loop starts.
+        ``check_filters`` reads each value with ``mpnn_dict.get(label)``, so a key that
+        matches no column at all never fires: a typo in a filters file, or a column
+        renamed in the code, would silently accept every design against that threshold.
+        This is called once, before the design loop starts. (A key that names a real
+        column whose value is missing is a different case, and ``check_filters`` fails
+        it rather than skipping it.)
 
         Args:
             design_labels: Column names of the MPNN design table.
@@ -79,18 +80,24 @@ class FilterEngine:
             else:
                 # Standard numeric filter
                 value = mpnn_dict.get(label)
-                if value is None or conditions.get("threshold") is None:
+                if conditions.get("threshold") is None:
                     continue
 
                 threshold = conditions["threshold"]
                 is_higher = conditions.get("higher", True)
 
-                if is_higher:
+                # A threshold exists but the metric does not: it failed to compute for
+                # every model. That is not "no opinion" -- the design has not been shown
+                # to meet the condition, so it must not pass by default. NaN has to be
+                # caught here too, because both `nan < t` and `nan > t` are False, so a
+                # NaN would otherwise satisfy a threshold in either direction.
+                if value is None or value != value:
+                    unmet_conditions.append(label)
+                elif is_higher:
                     if value < threshold:
                         unmet_conditions.append(label)
-                else:
-                    if value > threshold:
-                        unmet_conditions.append(label)
+                elif value > threshold:
+                    unmet_conditions.append(label)
 
         # Return True if all passed, otherwise list of failures
         return True if len(unmet_conditions) == 0 else unmet_conditions
@@ -177,72 +184,6 @@ class FilterEngine:
 
         if increments:
             DataFrameManager.update_failures(self.failure_csv, increments)
-
-    def rank_designs(
-        self,
-        mpnn_csv: str,
-        accepted_binders: list[str],
-        design_paths,
-        final_labels: list[str],
-        final_csv: str,
-        design_labels: list[str],
-        target_settings
-    ) -> None:
-        """
-        Rank accepted designs by i_pTM
-
-        Args:
-            mpnn_csv: Path to MPNN designs CSV
-            accepted_binders: List of accepted binder filenames
-            design_paths: DesignPaths object
-            final_labels: Labels for final CSV
-            final_csv: Path to final ranked CSV
-            design_labels: Labels for design data
-            target_settings: TargetSettings object
-        """
-        import shutil
-
-        # Clear ranked folder
-        ranked_dir = design_paths["Accepted/Ranked"]
-        for f in sorted(os.listdir(ranked_dir)):
-            os.remove(os.path.join(ranked_dir, f))
-
-        # Load and sort designs. mergesort because pandas' default quicksort is
-        # unstable and Average_i_pTM is rounded to 2 dp, so ties are common and their
-        # rank order would otherwise vary between runs over identical data.
-        design_df = pd.read_csv(mpnn_csv)
-        design_df = design_df.sort_values(
-            'Average_i_pTM', ascending=False, kind='mergesort')
-
-        # Create final dataframe
-        final_df = pd.DataFrame(columns=final_labels)
-
-        # Rank designs
-        rank = 1
-        for _, row in design_df.iterrows():
-            for binder in accepted_binders:
-                binder_name, model = binder.rsplit('_model', 1)
-                if binder_name == row['Design']:
-                    # Add to final dataframe
-                    row_data = {
-                        'Rank': rank,
-                        **{label: row[label] for label in design_labels}
-                    }
-                    final_df = pd.concat([final_df, pd.DataFrame([row_data])], ignore_index=True)
-
-                    # Copy and rename file
-                    old_path = os.path.join(design_paths["Accepted"], binder)
-                    new_path = os.path.join(
-                        ranked_dir,
-                        f"{rank}_{binder_name}_model{model.rsplit('.', 1)[0]}.pdb"
-                    )
-                    shutil.copyfile(old_path, new_path)
-
-                    rank += 1
-                    break
-
-        # Save final CSV
-        final_df.to_csv(final_csv, index=False)
 
     def get_acceptance_statistics(self) -> dict[str, int]:
         """

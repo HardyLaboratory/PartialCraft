@@ -6,6 +6,8 @@ import shutil
 import tempfile
 import zipfile
 
+from .dataframe_manager import _replacement_mode
+
 
 class FileManager:
     """Manages file operations for BindCraft pipeline"""
@@ -24,22 +26,6 @@ class FileManager:
         with open(fasta_path, "w") as fasta:
             line = f'>{design_name}\n{sequence}'
             fasta.write(line + "\n")
-
-    @staticmethod
-    def _replacement_mode(path: str) -> int:
-        """Permissions a replacement of ``path`` should carry.
-
-        ``mkstemp`` creates 0600, but these outputs are read by the rest of the
-        project group, so replacing a file must not quietly make it private.
-        Keep the mode the file already had, falling back to what a normal create
-        would have produced.
-        """
-        try:
-            return os.stat(path).st_mode & 0o7777
-        except OSError:
-            umask = os.umask(0)
-            os.umask(umask)
-            return 0o666 & ~umask
 
     @staticmethod
     def clean_pdb(pdb_file: str) -> None:
@@ -67,7 +53,7 @@ class FileManager:
             ]
 
         directory = os.path.dirname(os.path.abspath(pdb_file))
-        mode = FileManager._replacement_mode(pdb_file)
+        mode = _replacement_mode(pdb_file)
         handle, temporary = tempfile.mkstemp(dir=directory, prefix='.tmp-', suffix='.pdb')
         try:
             with os.fdopen(handle, 'w') as f_out:
@@ -97,8 +83,16 @@ class FileManager:
             for file in os.listdir(folder_path):
                 if file.endswith(extension):
                     file_path = os.path.join(folder_path, file)
-                    zipf.write(file_path, arcname=file)
-                    os.remove(file_path)
+                    # The listing above and this write are not one step, so a file can be
+                    # gone by now. Callers serialise this (validators.check_accepted_designs
+                    # holds a lock across it), but an unguarded remove used to fail a job
+                    # that had run correctly for hours, at the very last step.
+                    try:
+                        zipf.write(file_path, arcname=file)
+                    except FileNotFoundError:
+                        continue
+                    with contextlib.suppress(FileNotFoundError):
+                        os.remove(file_path)
 
         print(f"Files in folder '{folder_path}' have been zipped and removed.")
 

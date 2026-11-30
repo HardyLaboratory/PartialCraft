@@ -17,7 +17,6 @@ _EXPORTS = {
     "AdvancedSettings": ".config",
     "FilterSettings": ".config",
     "TrajectorySettings": ".config",
-    "PartialDesignSettings": ".config",
     "BinderDesigner": ".design",
     "TrajectoryGenerator": ".design",
     "SequenceAnalyzer": ".analysis",

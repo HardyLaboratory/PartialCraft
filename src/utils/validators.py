@@ -138,7 +138,12 @@ class SystemValidator:
                 # is unstable and Average_i_pTM is rounded to 2 dp, so ties are
                 # common and their rank order would otherwise vary between runs over
                 # identical data.
-                design_df = pd.read_csv(mpnn_csv)
+                # Under mpnn_csv's OWN lock: the enclosing block holds final_csv's, which
+                # excludes nothing here, and insert_data appends this file through a
+                # buffered handle, so a reader can land mid-row and get either a
+                # ParserError or a row with NaN-padded trailing fields.
+                with _exclusive(mpnn_csv):
+                    design_df = pd.read_csv(mpnn_csv)
                 design_df = design_df.sort_values(
                     'Average_i_pTM', ascending=False, kind='mergesort')
 
@@ -174,12 +179,16 @@ class SystemValidator:
                 # zero bytes or half written.
                 _write_atomic(final_df, final_csv)
 
-            # Zip folders if requested
-            from .file_manager import FileManager
-            if advanced_settings.zip_animations:
-                FileManager.zip_and_empty_folder(design_paths["Trajectory/Animation"], '.html')
-            if advanced_settings.zip_plots:
-                FileManager.zip_and_empty_folder(design_paths["Trajectory/Plots"], '.png')
+                # Inside the lock. zip_and_empty_folder removes each file once it is in
+                # the archive, and ZipFile rewrites the central directory on close, so
+                # two jobs zipping at once produce an archive listing only one job's
+                # files while the other job's files are already deleted -- unrecoverable.
+                from .file_manager import FileManager
+                if advanced_settings.zip_animations:
+                    FileManager.zip_and_empty_folder(
+                        design_paths["Trajectory/Animation"], '.html')
+                if advanced_settings.zip_plots:
+                    FileManager.zip_and_empty_folder(design_paths["Trajectory/Plots"], '.png')
 
             return True
 

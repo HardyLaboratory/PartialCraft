@@ -67,7 +67,10 @@ sa_mod = _load("_ref_structure_analyzer", "src/analysis/structure_analyzer.py")
 StructureAnalyzer = sa_mod.StructureAnalyzer
 seqa_mod = _load("_ref_sequence_analyzer", "src/analysis/sequence_analyzer.py")
 SequenceAnalyzer = seqa_mod.SequenceAnalyzer
-fm_mod = _load("_ref_file_manager", "src/utils/file_manager.py")
+# Loaded as a member of src.utils, like dataframe_manager above: file_manager imports
+# _replacement_mode from it relatively, and a relative import needs a parent package.
+fm_mod = _load("src.utils.file_manager", "src/utils/file_manager.py",
+               package="src.utils")
 FileManager = fm_mod.FileManager
 val_mod = _load("_ref_validators", "src/utils/validators.py")
 SystemValidator = val_mod.SystemValidator
@@ -300,9 +303,8 @@ class TestCheckFilters:
           "MPNN_seq_recovery": {"threshold": 90.0, "higher": True}}),
         (["d1", "p", 50, 123, 0.0, "", "ACDEF", "", 0.85, 5.0],
          {"MPNN_seq_recovery": {"threshold": 10.0, "higher": False}}),
-        # filter referencing a label absent from the row -> skipped
-        (["d1", "p", 50, 123, 0.0, "", "ACDEF", "", 0.85, 95.0],
-         {"Nonexistent_Metric": {"threshold": 1.0, "higher": True}}),
+        # A filter whose value is missing is NOT a parity case any more; see
+        # test_a_missing_value_fails_here_and_is_skipped_upstream below.
     ]
 
     @pytest.mark.parametrize("data,filters", CASES)
@@ -310,6 +312,26 @@ class TestCheckFilters:
         orig = gu.check_filters(data, self.LABELS, filters)
         ref = _filter_engine(filters).check_filters(data, self.LABELS)
         assert orig == ref
+
+    def test_a_missing_value_fails_here_and_is_skipped_upstream(self):
+        """Recorded, intentional divergence from upstream.
+
+        Upstream skips a threshold whose value is None, so a metric that failed to
+        compute for every model passes every filter it has: the design is accepted and
+        delivered on a check that never ran. Since `calculate_averages` stopped coercing
+        None to 0 (TestCalculateAverages above), that became the common case rather than
+        a corner, so the refactored engine fails such a threshold instead.
+
+        `validate_filter_labels` rejects a key naming no column at all before the design
+        loop starts, so in a real run this is a metric that failed, not a typo.
+        """
+        filters = {"Nonexistent_Metric": {"threshold": 1.0, "higher": True}}
+        data = ["d1", "p", 50, 123, 0.0, "", "ACDEF", "", 0.85, 95.0]
+
+        assert gu.check_filters(data, self.LABELS, filters) is True
+        assert _filter_engine(filters).check_filters(data, self.LABELS) == [
+            "Nonexistent_Metric"
+        ]
 
     def test_parity_interface_aa(self):
         labels = [*self.LABELS, "Average_InterfaceAAs"]
@@ -491,20 +513,28 @@ class TestChainPrefixTransform:
         assert _prefix_binder_positions(positions, chain) == expected
 
     def test_source_still_matches_reference(self):
-        """Guard: the real inline expressions must still be present, so the reference
+        """Guard: the real inline expression must still be present, so the reference
         implementation above remains a valid stand-in.
 
         Quotes are normalised before matching, so reformatting the file does not fail
-        this. Both call sites are checked: partial hallucination builds the string with a
-        walrus, binder redesign with a conditional expression.
+        this. Only partial hallucination builds this string now -- see the test below.
         """
         src = (ROOT / "src/design/trajectory_generator.py").read_text().replace("'", '"')
-        # partial hallucination
         assert 'r_stripped if r_stripped[0].isalpha() else f"{binder_chain}{r_stripped}"' in src
         assert 'for r in positions.split(",")' in src
-        # binder redesign
-        assert 'f"{binder_chain}{r.strip()}" if not r.strip()[0].isalpha()' in src
-        assert 'for r in trajectory_settings.positions.split(",")' in src
+
+    def test_binder_redesign_no_longer_builds_a_position_string(self):
+        """binder_redesign used to prefix and pass `positions`, and hold nothing.
+
+        Its model is built with protocol="binder", which dispatches to _prep_binder:
+        that has no `pos` parameter, so the string vanished into **kwargs, and it never
+        sets opt["fix_pos"]. BinderDesigner._motif_positions then had nothing to withhold
+        from ProteinMPNN, so every named position was redesigned by both stages while
+        appearing to be held. The call site now refuses `positions` instead.
+        """
+        src = (ROOT / "src/design/trajectory_generator.py").read_text().replace("'", '"')
+        assert 'for r in trajectory_settings.positions.split(",")' not in src
+        assert "cannot hold `positions` fixed" in src
 
 
 # =========================================================================== #

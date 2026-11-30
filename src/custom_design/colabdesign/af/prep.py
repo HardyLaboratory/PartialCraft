@@ -834,6 +834,32 @@ def calculate_variable_region_mapping(original_binder_len, fixed_positions_parse
         terminal_extensions = [0, 0]
     n_term_ext, c_term_ext = terminal_extensions
 
+    # A terminal extension REPLACES the flank outside the outermost fixed segment rather
+    # than adding to it: the two blocks below only add a variable region for a terminus
+    # whose extension is 0. That is right for the documented case, growing a peptide
+    # whose fixed segment is the whole chain, and silently wrong otherwise -- a 60-mer
+    # with a motif at 20-29 and [5, 8] came out at 23 residues, not 73, discarding fifty
+    # residues, while docs/howto/partial-hallucination.md promises the built binder is
+    # "longer than the input chain". Refuse that combination instead of building it.
+    if len(fixed_pos) > 0:
+        dropped = []
+        if n_term_ext != 0 and fixed_pos[0] > 0:
+            dropped.append(f"{int(fixed_pos[0])} residue(s) before the first fixed "
+                           f"position (index {int(fixed_pos[0])})")
+        if c_term_ext != 0 and fixed_pos[-1] < original_binder_len - 1:
+            dropped.append(
+                f"{original_binder_len - 1 - int(fixed_pos[-1])} residue(s) after the "
+                f"last fixed position (index {int(fixed_pos[-1])})")
+        if dropped:
+            raise ValueError(
+                "terminal_extensions="
+                f"{list(terminal_extensions)} would discard " + " and ".join(dropped)
+                + f" of the {original_binder_len}-residue binder, because an extension "
+                "replaces the flank outside the outermost fixed segment. Either extend "
+                "`positions` to reach the end(s) of the binder chain, or set that side's "
+                "extension to 0 to keep the flank as a designable region."
+            )
+
     # Identify variable regions in original structure
     # Variable regions are the gaps between fixed positions (not including termini if using terminal_extensions)
     variable_regions_old = []

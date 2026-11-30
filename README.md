@@ -92,6 +92,13 @@ python -u ./bindcraft_refactored.py \
 | `--advanced` | advanced | the design algorithm, iteration counts, loss weights, and every optional term |
 
 All three have shipped defaults, and a settings file only needs the keys it changes.
+`create_config.py` writes a starting pair of target and advanced files from a PDB,
+reading the first and last residue of each chain so the `positions` of a partial run do
+not have to be counted by hand:
+
+```bash
+python ./create_config.py --help
+```
 [Tutorial part 1](docs/intro/tutorial01.md) walks through the PD-L1 example that ships with
 the repository; `refactored_bindcraft.slurm` submits the same thing to SLURM.
 
@@ -187,7 +194,7 @@ is recorded at any weight, so a monitor-only run keeps the value.
 
 ## Settings <a name="settings"></a>
 
-`AdvancedSettings` declares 186 keys; `settings_advanced/default_4stage_multimer.json` sets
+`AdvancedSettings` declares 123 keys; `settings_advanced/default_4stage_multimer.json` sets
 the 64 that reproduce stock BindCraft, and the rest take their defaults. Every one is listed
 with its type, default and purpose in the
 [advanced settings reference](docs/ref/advanced-settings.md), which is generated from the
@@ -196,8 +203,10 @@ dataclass and checked against it in CI. The target settings are in the
 
 ## Filtering designs <a name="filters"></a>
 
-`settings_filters/` ships five sets, from `default_filters.json` (BindCraft's own
-thresholds) to `no_filters.json` (everything accepted). A filter key that names no column of
+`settings_filters/` ships nine sets, from `default_filters.json` (BindCraft's own
+thresholds) to `no_filters.json` (everything accepted); four of them
+(`precision_first`, `sensitivity_first`, `hydrophobic_interface`, `polar_interface`) were
+fitted on wet-lab binding outcomes. A filter key that names no column of
 the design table is now rejected when the run starts, rather than silently never firing.
 
 Two of the PyRosetta metrics do not support a tight threshold: `dG` has an intraclass

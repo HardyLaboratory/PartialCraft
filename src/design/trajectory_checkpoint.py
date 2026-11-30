@@ -115,7 +115,11 @@ class TrajectoryCheckpoint:
         blob["completed"] = self.completed
         blob["np_rng"] = np.random.get_state()
         blob["format"] = _FORMAT
-        tmp = self.path + ".tmp"
+        # The pid keeps the temp file private. A shared ".tmp" let two jobs on the same
+        # design truncate and interleave into one file, so os.replace installed a splice
+        # of two pickles -- and restore() calls clear() on any read failure, which then
+        # deleted a checkpoint another job was still maintaining.
+        tmp = f"{self.path}.{os.getpid()}.tmp"
         with open(tmp, "wb") as fh:                 # written aside then renamed, so a checkpoint
             pickle.dump(blob, fh)                   # is never half-written when a job is killed
         os.replace(tmp, self.path)

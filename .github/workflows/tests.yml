@@ -23,10 +23,32 @@ jobs:
           cache-dependency-path: requirements-ci.txt
       - run: pip install -r requirements-ci.txt
 
-      # No suite is excluded by name. Three of them reach PyRosetta -- licensed, not on
+      # No suite is excluded by name. TEN of them reach PyRosetta -- licensed, not on
       # PyPI, absent from a hosted runner -- and each skips itself with
       # `pytest.importorskip("pyrosetta")`, so a rename cannot silently drop a suite from
       # the run. `-rs` prints what skipped and why.
+      #
+      # Those ten are not a corner of the suite. They are the interface scoring that
+      # every filter decision rests on:
+      #
+      #   tests/test_mpnn_sampler_parity.py
+      #   tests/test_run_seed.py
+      #   tests/unit/test_anti_hotspot_contact_radius.py
+      #   tests/unit/test_anti_hotspot_penalty.py
+      #   tests/unit/test_binder_length.py
+      #   tests/unit/test_ipsae.py
+      #   tests/unit/test_motif_fidelity.py
+      #   tests/unit/test_original_functions.py
+      #   tests/unit/test_partial_positions_required.py
+      #   tests/unit/test_provenance.py
+      #
+      # A green check here therefore covers 516 of 526 tests. Running the suite in the
+      # real environment, where PyRosetta is present, is the only way to exercise the
+      # other ten -- and the only way to see a defect that lives behind the skip: the
+      # missing BiopythonWarning import in functions/__init__.py raised NameError on
+      # `from functions import *` (bindcraft.py line 5) on every machine that has
+      # PyRosetta, while being invisible on a hosted runner. Changes to scoring need a
+      # manual run in the container; see CONTRIBUTING.md.
       #
       # No PYTHONPATH is set. `colabdesign` must resolve to the complete library installed
       # from requirements-ci.txt, exactly as it does in the container. Adding

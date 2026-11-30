@@ -38,9 +38,16 @@ def _git_head(path):
         out = subprocess.run(["git", "-C", path, "rev-parse", "--short", "HEAD"],
                              capture_output=True, text=True, timeout=10)
         head = out.stdout.strip() or "unknown"
-        dirty = subprocess.run(["git", "-C", path, "status", "--porcelain"],
-                               capture_output=True, text=True, timeout=10).stdout.strip()
-        return head + (" (dirty)" if dirty else "")
+        status = subprocess.run(["git", "-C", path, "status", "--porcelain"],
+                                capture_output=True, text=True, timeout=10)
+        if status.returncode != 0:
+            # Empty stdout from a failed call is not a clean tree. Saying so is this
+            # module's whole purpose: a result produced without knowing which is which
+            # cannot be trusted, so an unknown state must not read as clean. Reachable
+            # through index.lock contention or a dubious-ownership refusal, both routine
+            # on a shared filesystem.
+            return f"{head} (dirty state unknown)"
+        return head + (" (dirty)" if status.stdout.strip() else "")
     except Exception:
         return "unknown"
 

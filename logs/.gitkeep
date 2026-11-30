@@ -1,0 +1,3 @@
+Keeps logs/ present in a fresh clone, because the SBATCH --output directive in
+bindcraft.slurm and refactored_bindcraft.slurm writes here and is read by the
+scheduler before the script body could create the directory.

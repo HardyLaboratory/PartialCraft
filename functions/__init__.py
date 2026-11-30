@@ -5,6 +5,7 @@ import warnings
 import zipfile
 import numpy as np
 import pandas as pd
+from Bio import BiopythonWarning
 import math, random
 import matplotlib.pyplot as plt
 
