@@ -37,38 +37,38 @@ The loss is a weighted sum. `weights_plddt`, `weights_pae_inter`, `weights_con_i
 `weights_iptm` and the rest are in [advanced settings](../ref/advanced-settings.md), and
 the optional terms are in [loss terms](loss-terms.md).
 
-**Early termination.** A trajectory whose loss shows it is not going anywhere is stopped
-and the reason recorded. This is normal and is what makes a campaign affordable. It also
-means trajectory counts are not comparable against a method that has no abort step.
+**Early termination.** The loop stops a trajectory whose loss shows it is not going
+anywhere, and records why. This is normal, and it is what makes a campaign affordable. It
+also means trajectory counts do not compare against a method with no abort step.
 
 ## 3. Trajectory filters
 
-The completed backbone is relaxed with PyRosetta and scored. A trajectory that clashes
-goes to `Trajectory/Clashing/`, one that fails on AlphaFold2 confidence goes to
-`Trajectory/LowConfidence/`, and the row is written to `trajectory_stats.csv` either way.
+PyRosetta relaxes the finished backbone and scores it. A trajectory that clashes goes to
+`Trajectory/Clashing/`, one that fails on AlphaFold2 confidence goes to
+`Trajectory/LowConfidence/`, and either way the loop writes a row to
+`trajectory_stats.csv`.
 
 ## 4. ProteinMPNN
 
-If `enable_mpnn` is set, ProteinMPNN reads the backbone and writes sequences for it. The
-target chain is always held fixed. The interface is held fixed if `mpnn_fix_interface` is
-set, and a motif is held fixed whenever partial hallucination or redesign supplied one.
-See [ProteinMPNN](mpnn.md).
+With `enable_mpnn` set, ProteinMPNN reads the backbone and writes sequences for it. It
+never redesigns the target chain. It leaves the interface alone when `mpnn_fix_interface`
+is set, and it leaves a motif alone whenever partial hallucination or redesign supplied
+one. See [ProteinMPNN](mpnn.md).
 
-Sequences are deduplicated against every sequence the run has already produced, so a
-repeated design does not consume a prediction.
+The loop then drops any sequence the run has already produced, so a repeat does not
+consume a prediction.
 
 ## 5. Validation and scoring
 
-Each surviving sequence is predicted by AlphaFold2 twice: in complex with the target, and
-as the binder alone. The complex is relaxed and scored with PyRosetta. Both sets of
-numbers, per AlphaFold2 model and averaged, go to `mpnn_design_stats.csv`.
+AlphaFold2 predicts each surviving sequence twice: in complex with the target, and as the
+binder alone. PyRosetta relaxes and scores the complex. Both sets of numbers, per
+AlphaFold2 model and averaged, go to `mpnn_design_stats.csv`.
 
 ## 6. Acceptance
 
-`FilterEngine` compares every column against the filters file. A design that passes every
-threshold is written to `Accepted/` and appears in `final_design_stats.csv` with a rank. A
-design that fails has its failing filters recorded, and the tally is printed at the end of
-the run.
+`FilterEngine` compares every column against the filters file. A design that clears every
+threshold lands in `Accepted/` and appears in `final_design_stats.csv` with a rank. For one
+that fails, the run records which filters it failed and prints the tally at the end.
 
 ## Resuming
 

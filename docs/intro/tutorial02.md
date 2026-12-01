@@ -49,8 +49,8 @@ in the CSVs instead.
 Rank is computed from the filters file and is a starting point, not an answer. Two things
 are worth knowing before trusting it:
 
-- **i_pTM predicts binding as a yes/no, not affinity.** The BindCraft authors are explicit
-  about this. Ranking by i_pTM orders designs by confidence that they bind at all.
+- **i-pTM predicts binding as a yes/no, not affinity.** The BindCraft authors are explicit
+  about this. Ranking by i-pTM orders designs by confidence that they bind at all.
 - **Rosetta interface energy is not repeatable here.** Measured across repeated scoring of
   the same design, `dG` has an intraclass correlation of 0.033. A gap of a few kcal/mol
   between two designs is inside the noise of the instrument. Shape complementarity is
