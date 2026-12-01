@@ -11,7 +11,10 @@ It is pure arithmetic -- no GPU, no PyRosetta, no PDB -- so it is cheap to pin.
 
 import pytest
 
-pytest.importorskip("jax")
+# jax.numpy, not jax: test_refactor_parity installs a bare ModuleType("jax") in
+# sys.modules, which satisfies a guard on the name alone and then fails on the
+# submodule with "'jax' is not a package".
+pytest.importorskip("jax.numpy")
 pytest.importorskip("numpy")
 
 import numpy as np

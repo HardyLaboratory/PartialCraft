@@ -231,9 +231,43 @@ class BinderDesigner:
         self.script_start_time = time.time()
 
         self._check_model()
+        self._check_trajectory_names_can_vary()
 
         if self.settings.advanced.save_starting_stats:
             self._save_starting_stats()
+
+    def _check_trajectory_names_can_vary(self) -> None:
+        """Refuse a configuration in which every trajectory would carry the same name.
+
+        A trajectory is named ``{binder_name}_l{length}_s{seed}``, and the loop returns
+        immediately when that name already exists on disk. ``BINDCRAFT_FIXED_SEED`` pins
+        the seed for the whole run, so the binder length is the only thing left to tell
+        two trajectories apart. With one possible length the first trajectory finishes and
+        every iteration after it draws the same name and returns: no termination check can
+        be satisfied -- ``check_n_trajectories`` counts PDB files, which stop growing, and
+        the accepted count stops growing too -- so the loop spins at 100% of a core,
+        holding the GPU, until walltime, and still exits 0.
+        """
+        if not os.environ.get("BINDCRAFT_FIXED_SEED"):
+            return
+
+        if self.seed_pool is not None:
+            # A seeded trajectory takes its length from the seed sequence.
+            lengths = sorted({len(sequence) for sequence in self.seed_pool.seqs})
+        else:
+            lengths = list(range(min(self.settings.target.lengths),
+                                 max(self.settings.target.lengths) + 1))
+        if len(lengths) > 1:
+            return
+
+        raise ValueError(
+            "BINDCRAFT_FIXED_SEED pins every trajectory of this run to one seed, and only "
+            f"one binder length is possible ({lengths[0]}), so every trajectory would be "
+            "named the same: the first would run and the design loop would then spin "
+            "without designing anything until walltime. Widen `lengths`, or unset "
+            "BINDCRAFT_FIXED_SEED and set `run_seed` instead, which makes a run "
+            "reproducible without making its trajectories identical."
+        )
 
     def _run_design_loop(self) -> None:
         """Main design loop"""
@@ -1076,10 +1110,15 @@ class BinderDesigner:
 
         phase_timer.record("mpnn_generate_sequences", time.time() - _phase_t,
                            self.trajectory_n, design_name)
-        # Get existing sequences
-        existing_mpnn_sequences = set(
-            pd.read_csv(self.mpnn_csv, usecols=['Sequence'])['Sequence'].values
-        )
+        # Under the file's own lock. Every job in a batch appends to this CSV through a
+        # buffered handle, so an unlocked read can land mid-row and raise ParserError --
+        # which the handler in _process_trajectory turns into a discarded trajectory and a
+        # consecutive-failure tick, after the GPU work is already paid for.
+        # SystemValidator.rank_designs takes the same lock to read the same file.
+        with _exclusive(self.mpnn_csv):
+            existing_mpnn_sequences = set(
+                pd.read_csv(self.mpnn_csv, usecols=['Sequence'])['Sequence'].values
+            )
 
         # Filter sequences
         mpnn_sequences = self.mpnn_opt.filter_sequences(
@@ -1488,7 +1527,22 @@ class BinderDesigner:
                 break
 
     def _finalize_pipeline(self) -> None:
-        """Finalize pipeline - print statistics"""
+        """Rank whatever was accepted, then print statistics."""
+        # check_accepted_designs ranks only when the accepted count reaches
+        # number_of_final_designs, so a run stopped by max_trajectories or by the
+        # acceptance-rate monitor -- or one that simply ran out of work -- used to end with
+        # an empty Accepted/Ranked and a blank Rank column, while the closing banner still
+        # told the user to read both. rank_designs is idempotent, so a run that already
+        # ranked pays for one relist here.
+        accepted = [
+            f for f in os.listdir(self.paths["Accepted"])
+            if f.endswith('.pdb') and not f.startswith('.')
+        ]
+        if accepted:
+            SystemValidator.rank_designs(
+                self.paths, self.mpnn_csv, self.final_labels, self.final_csv,
+                self.settings.advanced, self.design_labels)
+
         elapsed_time = time.time() - self.script_start_time
         elapsed_text = self._format_time(elapsed_time)
 
@@ -1623,40 +1677,82 @@ class BinderDesigner:
         settings_file = os.path.basename(self.settings.target.design_path)
         advanced_file = self.settings.advanced.design_algorithm
 
-        starting_data = [
-            design_name, self.settings.advanced.design_algorithm, length, 0,
-            0.0, self.settings.target.target_hotspot_residues,
-            binder_sequence, interface_residues,
-            af2_metrics['plddt'], af2_metrics['ptm'], af2_metrics['i_ptm'],
-            af2_metrics['pae'], af2_metrics['i_pae'],
-            i_plddt, ss_plddt,
-            num_clashes, num_clashes_relaxed,
-            interface_scores['binder_score'],
-            interface_scores['surface_hydrophobicity'],
-            interface_scores['interface_sc'],
-            interface_scores['interface_packstat'],
-            interface_scores['interface_dG'],
-            interface_scores['interface_dSASA'],
-            interface_scores['interface_dG_SASA_ratio'],
-            interface_scores['interface_fraction'],
-            interface_scores['interface_hydrophobicity'],
-            interface_scores['interface_nres'],
-            interface_scores['interface_interface_hbonds'],
-            interface_scores['interface_hbond_percentage'],
-            interface_scores['interface_delta_unsat_hbonds'],
-            interface_scores['interface_delta_unsat_hbonds_percentage'],
-            alpha_interface, beta_interface, loops_interface,
-            alpha, beta, loops,
-            interface_AA, target_rmsd,
-            "0 hours, 0 minutes, 0 seconds", seq_notes,
-            settings_file, "filters", advanced_file,
-            af2_metrics.get('iptm_score'),
-            af2_metrics.get('ipsae_score'),
-            af2_metrics.get('actifptm_score'),
-        ]
+        # Keyed by column name and written with insert_row, not a positional list through
+        # insert_data. trajectory_labels has gained seven columns since that list was last
+        # touched -- the anti-hotspot trio, clash_rep, tgt_excl, tgt_anch and pLDDT_tier --
+        # so the row carried 47 values against a 54-column header and insert_data's length
+        # check refused it: save_starting_stats raised ValueError and killed the run, after
+        # paying for the AF2 prediction and the relax above. insert_row orders values
+        # against the header on disk and names any column that is missing, so the next
+        # column added here fails loudly at the one place that has to change.
+        starting_row = {
+            'Design': design_name,
+            'Protocol': self.settings.advanced.design_algorithm,
+            'Length': length,
+            'Seed': 0,
+            'Helicity': 0.0,
+            'Target_Hotspot': self.settings.target.target_hotspot_residues,
+            'Sequence': binder_sequence,
+            'InterfaceResidues': interface_residues,
+            'pLDDT': af2_metrics['plddt'],
+            'pTM': af2_metrics['ptm'],
+            'i_pTM': af2_metrics['i_ptm'],
+            'pAE': af2_metrics['pae'],
+            'i_pAE': af2_metrics['i_pae'],
+            'i_pLDDT': i_plddt,
+            'ss_pLDDT': ss_plddt,
+            'Unrelaxed_Clashes': num_clashes,
+            'Relaxed_Clashes': num_clashes_relaxed,
+            'Binder_Energy_Score': interface_scores['binder_score'],
+            'Surface_Hydrophobicity': interface_scores['surface_hydrophobicity'],
+            'ShapeComplementarity': interface_scores['interface_sc'],
+            'PackStat': interface_scores['interface_packstat'],
+            'dG': interface_scores['interface_dG'],
+            'dSASA': interface_scores['interface_dSASA'],
+            'dG/dSASA': interface_scores['interface_dG_SASA_ratio'],
+            'Interface_SASA_%': interface_scores['interface_fraction'],
+            'Interface_Hydrophobicity': interface_scores['interface_hydrophobicity'],
+            'n_InterfaceResidues': interface_scores['interface_nres'],
+            'n_InterfaceHbonds': interface_scores['interface_interface_hbonds'],
+            'InterfaceHbondsPercentage': interface_scores['interface_hbond_percentage'],
+            'n_InterfaceUnsatHbonds': interface_scores['interface_delta_unsat_hbonds'],
+            'InterfaceUnsatHbondsPercentage': interface_scores[
+                'interface_delta_unsat_hbonds_percentage'
+            ],
+            'Interface_Helix%': alpha_interface,
+            'Interface_BetaSheet%': beta_interface,
+            'Interface_Loop%': loops_interface,
+            'Binder_Helix%': alpha,
+            'Binder_BetaSheet%': beta,
+            'Binder_Loop%': loops,
+            'InterfaceAAs': interface_AA,
+            'Target_RMSD': target_rmsd,
+            'TrajectoryTime': "0 hours, 0 minutes, 0 seconds",
+            'Notes': seq_notes,
+            'TargetSettings': settings_file,
+            'Filters': "filters",
+            'AdvancedSettings': advanced_file,
+            # Read off the prediction log, not af2_metrics: that dict is built from five
+            # named keys and never carries these three, so the columns came out empty
+            # whatever the run had registered.
+            'iptm_score': prediction_metrics.get('iptm_score'),
+            'ipsae_score': prediction_metrics.get('ipsae_score'),
+            'actifptm_score': prediction_metrics.get('actifptm_score'),
+            'Target_AntiHotspot': getattr(self.settings.target, 'anti_hotspot_residues', ''),
+            # The rest of the header belongs to a trajectory rather than to an input
+            # structure: the occupancy is measured in the trajectory's own numbering, and
+            # the three steric values come from loss terms only a trajectory registers.
+            # None rather than 0, because every one of them is lower-is-better.
+            'n_AntiHotspotInterfaceResidues': None,
+            'AntiHotspotInterfaceFraction': None,
+            'clash_rep': None,
+            'tgt_excl': None,
+            'tgt_anch': None,
+            'pLDDT_tier': 'standard',
+        }
 
         DataFrameManager.create_dataframe(self.starting_csv, self.trajectory_labels)
-        DataFrameManager.insert_data(self.starting_csv, starting_data)
+        DataFrameManager.insert_row(self.starting_csv, starting_row)
 
         print(f"Starting stats saved to {self.starting_csv}")
         print(f"  pLDDT={af2_metrics['plddt']}, i_pTM={af2_metrics['i_ptm']}, "
@@ -1677,8 +1773,11 @@ class BinderDesigner:
                         continue
                     residues.append((resseq, icode, res.get_resname()))
                 if residues:
+                    # The full numbering used to be printed here, which is a line of
+                    # several hundred numbers per chain at the top of every run's log.
+                    print(f"  {len(residues)} residues, numbered "
+                          f"{residues[0][0]}-{residues[-1][0]}")
                     print("  First 10 residues:", residues[:10])
-                    print("  Residue numbers:", [r[0] for r in residues])
 
     @staticmethod
     def _format_time(seconds: float) -> str:

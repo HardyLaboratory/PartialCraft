@@ -23,8 +23,14 @@ import tempfile
 
 os.environ.setdefault("JAX_PLATFORMS", "cpu")
 
-import jax
-import jax.numpy as jnp
+try:
+    import jax
+    import jax.numpy as jnp
+except ModuleNotFoundError:          # collected by pytest on a host without jax
+    # Skip rather than let the ImportError out: at collection time an uncaught one
+    # aborts the entire run, so every other suite reports nothing either.
+    import pytest
+    pytest.skip("jax is not installed", allow_module_level=True)
 import numpy as np
 
 REPO = pathlib.Path(__file__).resolve().parents[2]

@@ -156,3 +156,23 @@ def test_below_the_threshold_nothing_is_written(tmp_path):
 
     assert reached is False
     assert Path(final_csv).read_bytes() == before
+
+
+def test_the_run_ranks_on_every_exit_from_the_design_loop():
+    """Ranking is the run's deliverable, so it cannot hang off one exit path.
+
+    It used to live entirely inside ``check_accepted_designs``, which ranks only when the
+    accepted count reaches ``number_of_final_designs``. A run stopped by
+    ``max_trajectories`` or by the acceptance-rate monitor therefore ended with an empty
+    ``Accepted/Ranked`` and a blank ``Rank`` column -- while the closing banner still told
+    the user to read both. Parsed from the source so this needs no GPU and no pyrosetta.
+    """
+    import re
+
+    designer = Path(__file__).resolve().parents[2] / "src" / "design" / "binder_designer.py"
+    source = designer.read_text()
+    body = re.search(r"def _finalize_pipeline\(self\).*?\n    def ", source, re.S)
+    assert body, "could not find _finalize_pipeline in binder_designer.py"
+    assert "rank_designs" in body.group(0), (
+        "_finalize_pipeline must rank the accepted designs; without it a run that stops "
+        "for any reason other than hitting number_of_final_designs produces no ranking")

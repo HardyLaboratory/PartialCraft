@@ -1,5 +1,6 @@
 """PyRosetta-based scoring and structure analysis"""
 
+import contextlib
 import os
 
 import pyrosetta as pr
@@ -264,9 +265,23 @@ class RosettaScorer:
                 for atom_id in range(1, pose.residue(resid).natoms() + 1):
                     pose.pdb_info().bfactor(resid, atom_id, bfactor)
 
-        # Save relaxed structure
-        pose.dump_pdb(relaxed_pdb_path)
-        FileManager.clean_pdb(relaxed_pdb_path)
+        # Written to a neighbour and renamed over the target, so the file at
+        # relaxed_pdb_path is either absent or complete. Dumping straight onto the target
+        # left a third state: a walltime kill part-way through the write produced a PDB
+        # holding only some of its atoms, which _holds_a_structure accepts -- so the relax
+        # was skipped for good on the retry and score_interface then reported confident
+        # interface numbers for a truncated complex. clean_pdb renames too, but only after
+        # dump_pdb has already overwritten the real path. The pid keeps two jobs sharing a
+        # design_path off each other's staging file.
+        staging = f"{relaxed_pdb_path}.{os.getpid()}.tmp"
+        try:
+            pose.dump_pdb(staging)
+            FileManager.clean_pdb(staging)
+            os.replace(staging, relaxed_pdb_path)
+        except BaseException:
+            with contextlib.suppress(OSError):
+                os.remove(staging)
+            raise
 
     def align_structures(
         self,

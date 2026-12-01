@@ -32,8 +32,11 @@ SCRIPT_DIR=$(dirname "$0")
 
 # Parsing command line options
 SETTINGS=""
-FILTERS="settings_filters/default_filters.json"
-ADVANCED="settings_advanced/default_4stage_multimer.json"
+# Relative to the script, not to wherever sbatch was run from: the defaults used to
+# resolve against the submission directory, so submitting from anywhere but the
+# repository root failed the file check with a path the user had never typed.
+FILTERS="${SCRIPT_DIR}/settings_filters/default_filters.json"
+ADVANCED="${SCRIPT_DIR}/settings_advanced/default_4stage_multimer.json"
 TEMP=$(getopt -o s:f:a: --long settings:,filters:,advanced: -n 'refactored_bindcraft.slurm' -- "$@")
 eval set -- "$TEMP"
 
