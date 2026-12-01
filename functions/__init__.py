@@ -7,6 +7,7 @@ import numpy as np
 import pandas as pd
 import math, random
 import matplotlib.pyplot as plt
+from Bio import BiopythonWarning
 
 from .pyrosetta_utils import *
 from .colabdesign_utils import *
