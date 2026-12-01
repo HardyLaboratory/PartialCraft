@@ -237,18 +237,33 @@ class BinderDesigner:
             self._save_starting_stats()
 
     def _check_trajectory_names_can_vary(self) -> None:
-        """Refuse a configuration in which every trajectory would carry the same name.
+        """Refuse a configuration in which the design loop could never stop.
 
         A trajectory is named ``{binder_name}_l{length}_s{seed}``, and the loop returns
         immediately when that name already exists on disk. ``BINDCRAFT_FIXED_SEED`` pins
-        the seed for the whole run, so the binder length is the only thing left to tell
-        two trajectories apart. With one possible length the first trajectory finishes and
-        every iteration after it draws the same name and returns: no termination check can
-        be satisfied -- ``check_n_trajectories`` counts PDB files, which stop growing, and
-        the accepted count stops growing too -- so the loop spins at 100% of a core,
-        holding the GPU, until walltime, and still exits 0.
+        the seed for the whole run, so the binder length is the only thing left to tell two
+        trajectories apart. With one possible length the first trajectory finishes and
+        every iteration after it draws the same name and returns at once.
+
+        That only matters when nothing can end the run. ``check_n_trajectories`` counts PDB
+        files, which stop growing, and the accepted count stops growing too, so with no
+        trajectory limit the loop spins at 100% of a core, holding the GPU, until walltime
+        -- and still exits 0.
+
+        A pinned seed with a limit is a different thing and a supported one:
+        ``experiments/gen_equiv`` compares two engines on a single trajectory with
+        ``lengths: [70]``, ``BINDCRAFT_FIXED_SEED`` and ``max_trajectories: 1``. The limit
+        ends that run after the one trajectory, so it is left alone.
+
+        ``enable_rejection_check`` does not count as a limit. It stops the run only while
+        the acceptance rate stays below ``acceptance_rate``, and the designs from the one
+        trajectory that did run can hold it above that forever.
         """
         if not os.environ.get("BINDCRAFT_FIXED_SEED"):
+            return
+
+        # False and None both mean "no limit"; see check_n_trajectories.
+        if self.settings.advanced.max_trajectories not in (False, None):
             return
 
         if self.seed_pool is not None:
@@ -261,11 +276,12 @@ class BinderDesigner:
             return
 
         raise ValueError(
-            "BINDCRAFT_FIXED_SEED pins every trajectory of this run to one seed, and only "
-            f"one binder length is possible ({lengths[0]}), so every trajectory would be "
-            "named the same: the first would run and the design loop would then spin "
-            "without designing anything until walltime. Widen `lengths`, or unset "
-            "BINDCRAFT_FIXED_SEED and set `run_seed` instead, which makes a run "
+            "BINDCRAFT_FIXED_SEED pins every trajectory of this run to one seed, only one "
+            f"binder length is possible ({lengths[0]}), and max_trajectories sets no "
+            "limit. Every trajectory would therefore carry the same name: the first would "
+            "run and the design loop would then spin on a held GPU until walltime, "
+            "designing nothing and still exiting 0. Set max_trajectories, widen `lengths`, "
+            "or unset BINDCRAFT_FIXED_SEED and set `run_seed` instead, which makes a run "
             "reproducible without making its trajectories identical."
         )
 
