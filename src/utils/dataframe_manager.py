@@ -10,6 +10,26 @@ from typing import Any
 
 import pandas as pd
 
+#: Set once the first time a lock could not be taken, so the warning below is printed
+#: once per process rather than on every CSV write.
+_LOCK_WARNING_SHOWN = False
+
+
+def _warn_lock_unavailable(csv_file: str, reason: str) -> None:
+    """Say once that writes are proceeding unserialised.
+
+    Losing the lock keeps the files parseable -- ``_write_atomic`` still replaces them in
+    one step -- but ``update_failures`` is a read-modify-write, so concurrent increments
+    are lost. Silence there means trusting counts that are quietly low.
+    """
+    global _LOCK_WARNING_SHOWN
+    if _LOCK_WARNING_SHOWN:
+        return
+    _LOCK_WARNING_SHOWN = True
+    print(f"WARNING: cannot lock {os.path.basename(csv_file)} ({reason}); CSV updates in "
+          "this process are NOT serialised against other jobs, so filter failure counts "
+          "may come out low. Files stay readable. This is printed once.", flush=True)
+
 
 @contextlib.contextmanager
 def _exclusive(csv_file: str):
@@ -27,12 +47,15 @@ def _exclusive(csv_file: str):
     """
     try:
         lock = open(f"{csv_file}.lock", 'w')  # noqa: SIM115 - closed in the finally below
-    except OSError:
+    except OSError as exc:
+        _warn_lock_unavailable(csv_file, f"{type(exc).__name__}: {exc}")
         yield
         return
     try:
-        with contextlib.suppress(OSError):
+        try:
             fcntl.flock(lock, fcntl.LOCK_EX)
+        except OSError as exc:
+            _warn_lock_unavailable(csv_file, f"flock unsupported: {exc}")
         yield
     finally:
         lock.close()
@@ -68,6 +91,11 @@ def _write_atomic(df: pd.DataFrame, csv_file: str) -> None:
     try:
         with os.fdopen(handle, 'w') as file:
             df.to_csv(file, index=False)
+            # Same pairing as FileManager.clean_pdb: without the fsync a node failure or
+            # a hard preemption can leave the renamed file present and zero-length, and
+            # _update_failures then dies on a bare read_csv.
+            file.flush()
+            os.fsync(file.fileno())
         os.chmod(temporary, mode)
         os.replace(temporary, csv_file)
     except BaseException:

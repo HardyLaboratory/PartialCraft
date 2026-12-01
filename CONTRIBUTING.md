@@ -10,7 +10,7 @@ from `develop` in a single merge, and is not a target for feature work.
 | Check | What it does |
 |---|---|
 | `ruff check` | A pinned ruff, over `E`, `W`, `F`, `I`, `UP`, `B`, `C4`, `SIM`, `RET` and `RUF`. Third-party files keep a narrower set; see `per-file-ignores` in `pyproject.toml`. |
-| `pytest` | The unit suites, minus three that need PyRosetta. |
+| `pytest` | The unit suites, minus the ten that need PyRosetta. |
 | `mkdocs build --strict` | Builds the documentation site. A broken link fails it. |
 
 The docs job also regenerates `docs/ref/advanced-settings.md` from
@@ -22,9 +22,18 @@ The docs job also regenerates `docs/ref/advanced-settings.md` from
 python -m pytest tests/
 ```
 
-Three suites reach PyRosetta, which is licensed and not on PyPI, so they skip on a plain
-interpreter and on the hosted runner. Run the full set inside the container if you are
-changing anything they cover.
+Ten suites reach PyRosetta, which is licensed and not on PyPI, so they skip on a plain
+interpreter and on the hosted runner: `test_mpnn_sampler_parity`, `test_run_seed`,
+`test_anti_hotspot_contact_radius`, `test_anti_hotspot_penalty`, `test_binder_length`,
+`test_ipsae`, `test_motif_fidelity`, `test_original_functions`,
+`test_partial_positions_required` and `test_provenance`.
+
+**Run the full set inside the container before merging anything that touches scoring,
+the interface metrics or `functions/`.** A green check on the hosted runner covers 516 of
+526 tests, and the gap is exactly the code every filter decision rests on. It hides real
+defects: the missing `BiopythonWarning` import in `functions/__init__.py` broke
+`from functions import *` -- and so the whole `bindcraft.py` entry point -- on every
+machine that has PyRosetta, while passing here for months.
 
 A test that imports from `src` needs `pytest.importorskip("pyrosetta")` at the top, above
 the import.

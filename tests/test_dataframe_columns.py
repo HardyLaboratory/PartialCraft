@@ -132,24 +132,29 @@ def test_insert_data_accepts_a_correct_length_row(csv_with_header, dfm):
 # ---------------------------------------------------------------------------
 
 
-def test_trajectory_row_covers_exactly_the_declared_labels(dfm):
+@pytest.mark.parametrize("row_name", ["trajectory_row", "starting_row"])
+def test_each_row_covers_exactly_the_declared_labels(dfm, row_name):
     """Parsed statically so this runs without pyrosetta.
 
-    Guards the one coupling that remains: the keyed dict in
-    ``_save_trajectory_statistics`` must name every trajectory column and
-    nothing else.
+    Guards the one coupling that remains: both dicts written to a CSV carrying the
+    trajectory header must name every trajectory column and nothing else.
+
+    ``starting_row`` is here because it was the case that got away. It was a
+    positional list, it fell seven columns behind the header, and insert_data's
+    length check then refused it -- so ``save_starting_stats: true`` raised
+    ValueError and killed the run after paying for an AF2 prediction and a relax.
     """
     labels = dfm.DataFrameManager.generate_dataframe_labels()[0]
 
     with open(os.path.join(REPO_ROOT, "src", "design", "binder_designer.py")) as handle:
         source = handle.read()
-    match = re.search(r"trajectory_row = \{(.*?)\n        \}", source, re.S)
-    assert match, "could not find the trajectory_row literal in binder_designer.py"
+    match = re.search(row_name + r" = \{(.*?)\n        \}", source, re.S)
+    assert match, f"could not find the {row_name} literal in binder_designer.py"
     keys = re.findall(r"^\s*'([^']+)':", match.group(1), re.M)
 
-    assert [c for c in labels if c not in keys] == [], "trajectory_row is missing columns"
-    assert [k for k in keys if k not in labels] == [], "trajectory_row has unknown columns"
-    assert len(keys) == len(set(keys)), "trajectory_row has duplicate keys"
+    assert [c for c in labels if c not in keys] == [], f"{row_name} is missing columns"
+    assert [k for k in keys if k not in labels] == [], f"{row_name} has unknown columns"
+    assert len(keys) == len(set(keys)), f"{row_name} has duplicate keys"
 
 
 def test_the_weight_zero_monitoring_columns_reach_the_csv(dfm):

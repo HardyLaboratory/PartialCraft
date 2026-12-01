@@ -99,6 +99,11 @@ def record(phase, seconds, trajectory_n=None, design_name=None, detail="") -> No
                 if os.fstat(fh.fileno()).st_size == 0:
                     fh.write(",".join(FIELDS) + "\n")
                 fh.write(line)
+                # Flush INSIDE the lock. A row is ~150 bytes, far below the 8 KiB buffer,
+                # so without this nothing reaches the inode until close() -- after the
+                # unlock -- and the next worker's st_size check still sees 0 and writes a
+                # second header. On NFS the two unlocked flushes can also collide.
+                fh.flush()
             finally:
                 fcntl.flock(fh, fcntl.LOCK_UN)
     except OSError:

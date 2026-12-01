@@ -1,16 +1,16 @@
 # PartialCraft
 
-A standalone protein design tool inspired and built from [BindCraft](https://github.com/martinpacesa/BindCraft) (Pacesa et al.) and ColabDesign.
+A protein binder design tool, built from [BindCraft](https://github.com/martinpacesa/BindCraft) (Pacesa et al.) and ColabDesign.
 
-PartialCraft adds design modes starting from an existing binder, as well as describes new loss terms and the modular architecture supports further changes made for new protein design applications.
+BindCraft starts every binder from a random sequence. PartialCraft can start from a binder you already have: hold part of it fixed and rebuild the rest, or redesign the whole of it against the same target. It adds the loss terms those modes need, and a loss term here is a function you register rather than an edit to the design loop.
 
 <img src="partial_pipeline.png" height="600">
 
 
 The pipeline itself is BindCraft's: AlphaFold2 hallucination designs a backbone against a target, ProteinMPNN writes a sequence for it, AlphaFold2 predicts the result, and PyRosetta scores the interface. **Read the [BindCraft wiki](https://github.com/martinpacesa/BindCraft/wiki/De-novo-binder-design-with-BindCraft)
-for how that works and how to choose a target.** We also use [NudgeMPNN](https://github.com/HardyLaboratory/NudgeMPNN) to allow bias towards biochemical and biophysical properties.
+for how that works and how to choose a target.** We also use [nudgeMPNN](https://github.com/HardyLaboratory/NudgeMPNN) to bias the sequence towards the biochemical properties you ask for.
 
-Everything this fork adds is off by default: a run with the shipped advanced settings and a de novo target file does what BindCraft does; with the performance and modularity improvements.
+Everything this fork adds is off by default. With the shipped advanced settings and a de novo target file, a run does what BindCraft does, and reuses its compiled AlphaFold2 graphs instead of rebuilding them for every trajectory.
 
 📖 **[Full documentation](https://ben-silke.github.io/mod-bindcraft/)**
 
@@ -37,7 +37,7 @@ Everything this fork adds is off by default: a run with the shipped advanced set
 
 ## Installation <a name="install"></a>
 
-Installation can also be performed through [ProteinDJ](https://github.com/HardyLaboratory/proteindj).
+You can also install it through [ProteinDJ](https://github.com/HardyLaboratory/proteindj).
 
 PartialCraft needs an NVIDIA GPU, and PyRosetta, which is free for academic use and
 licensed for commercial use. 32 GB of GPU memory is comfortable; a large target and a long
@@ -57,7 +57,7 @@ conda environment named `BindCraft`, installs PyRosetta from `conda.graylab.jhu.
 AlphaFold2 parameters into `params/` (about 5.3 GB).
 
 Pass the CUDA version your driver supports. `--pkg_manager mamba` also resolves the environment
-considerably faster than conda.
+much faster than conda.
 
 Check the install found the GPU:
 
@@ -92,6 +92,13 @@ python -u ./bindcraft_refactored.py \
 | `--advanced` | advanced | the design algorithm, iteration counts, loss weights, and every optional term |
 
 All three have shipped defaults, and a settings file only needs the keys it changes.
+`create_config.py` writes a starting pair of target and advanced files from a PDB,
+reading the first and last residue of each chain so the `positions` of a partial run do
+not have to be counted by hand:
+
+```bash
+python ./create_config.py --help
+```
 [Tutorial part 1](docs/intro/tutorial01.md) walks through the PD-L1 example that ships with
 the repository; `refactored_bindcraft.slurm` submits the same thing to SLURM.
 
@@ -175,19 +182,20 @@ sequence on it. Two changes follow from that:
 ### Reporting <a name="reporting"></a>
 
 Every run prints a provenance block before any design work: the engine root, its git HEAD,
-whether the tree is dirty, and for each of the twelve functions that shape a design, whether
-it comes from this repository's partial copy of ColabDesign or from the installed package.
-`src/custom_design/colabdesign` holds only the files this repository patches and inherits
-the rest through the model class's method resolution order, so nothing in the tree on disk
-shows that split.
+whether the tree is dirty, and, for each of the twelve functions that shape a design,
+whether it came from this repository or from the installed ColabDesign. You cannot read that
+split off the tree on disk. `src/custom_design/colabdesign` holds only the files this
+repository patches and inherits the rest through the model class's method resolution order,
+so the block is the one place a run states which code it ran.
 
-`trajectory_stats.csv` gains columns for all three interface objectives, the ESM-2
-likelihood, the hydrophobicity terms, the anti-hotspot occupancy and the steric terms. Each
-is recorded at any weight, so a monitor-only run keeps the value.
+`trajectory_stats.csv` gains columns for all three interface objectives, the anti-hotspot
+occupancy, the steric terms and which pLDDT tier the trajectory cleared. Each is recorded at
+any weight, so a monitor-only run keeps the value. The ESM-2 and hydrophobicity columns went
+with the developability terms above.
 
 ## Settings <a name="settings"></a>
 
-`AdvancedSettings` declares 186 keys; `settings_advanced/default_4stage_multimer.json` sets
+`AdvancedSettings` declares 123 keys; `settings_advanced/default_4stage_multimer.json` sets
 the 64 that reproduce stock BindCraft, and the rest take their defaults. Every one is listed
 with its type, default and purpose in the
 [advanced settings reference](docs/ref/advanced-settings.md), which is generated from the
@@ -196,9 +204,11 @@ dataclass and checked against it in CI. The target settings are in the
 
 ## Filtering designs <a name="filters"></a>
 
-`settings_filters/` ships five sets, from `default_filters.json` (BindCraft's own
-thresholds) to `no_filters.json` (everything accepted). A filter key that names no column of
-the design table is now rejected when the run starts, rather than silently never firing.
+`settings_filters/` ships nine sets, from `default_filters.json` (BindCraft's own
+thresholds) to `no_filters.json` (everything accepted); four of them
+(`precision_first`, `sensitivity_first`, `hydrophobic_interface`, `polar_interface`) were
+fitted on wet-lab binding outcomes. A filter key that names no column of
+the design table now fails the run at startup instead of silently never firing.
 
 Two of the PyRosetta metrics do not support a tight threshold: `dG` has an intraclass
 correlation of 0.033 across repeated scoring of the same design, and
@@ -219,15 +229,18 @@ which is what makes a preempted job safe to requeue.
 
 ### Known limitations <a name="limitations"></a>
 
-- Settings do not transfer between targets. Iteration counts, weights and filter thresholds
-  often need adjusting. Site selection also often matters more than any of them.
+- Settings do not transfer between targets. Iteration counts, weights and thresholds need
+  retuning, and where you pick the site usually matters more than any of them.
 - AlphaFold2 designs hydrophobic interfaces better than hydrophilic ones.
-- Trajectories sometimes come out deformed. This is normal for AF2 multimer design and such
-  trajectories are detected and discarded.
+- Trajectories sometimes come out deformed. That is normal for AlphaFold2 multimer design,
+  and the run detects and discards them.
 - i-pTM ranks designs by confidence that they bind at all, not by affinity. Screen more
-  designs rather than ranking harder. Our data suggest using PyRosetta filters can improve 
-- The added loss terms are measured on a small number of targets. Each page in
-  [the documentation](https://ben-silke.github.io/mod-bindcraft/) describes these. Also, our preprint contains all the analysis.
+  designs rather than ranking harder. Four of the shipped filter sets were fitted on 3,669
+  designed binders with a measured binding outcome; `settings_filters/README.md` gives their
+  precision, their recall and what each one is for.
+- We measured the added loss terms on only a few targets. Each has a page in
+  [the documentation](https://ben-silke.github.io/mod-bindcraft/), and the preprint carries
+  the analysis.
 
 ### Relationship to upstream BindCraft <a name="upstream"></a>
 

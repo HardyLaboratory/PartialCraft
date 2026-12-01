@@ -12,7 +12,9 @@
 # Initialise environment and modules
 CONDA_BASE=$(conda info --base)
 source ${CONDA_BASE}/bin/activate ${CONDA_BASE}/envs/BindCraft
-export LD_LIBRARY_PATH=${CONDA_BASE}/lib
+# Prepend, never replace: a cluster puts the CUDA runtime and the libraries of
+# any loaded modules on this path, and overwriting it leaves jax with no GPU.
+export LD_LIBRARY_PATH=${CONDA_BASE}/lib:${LD_LIBRARY_PATH}
 
 # alternatively you can source the environment directly
 #source /path/to/mambaforge/bin/activate /path/to/mambaforge/envs/BindCraft

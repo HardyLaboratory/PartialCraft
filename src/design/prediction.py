@@ -160,52 +160,66 @@ class PredictionEngine:
                 f"{mpnn_design_name}_model{model_num+1}.pdb"
             )
 
-            if not os.path.exists(complex_pdb):
-                # Run prediction
-                self.complex_model.predict(
-                    seq=binder_sequence,
-                    models=[model_num],
-                    num_recycles=self._num_recycles,
-                    verbose=False
-                )
-                self.complex_model.save_pdb(complex_pdb)
-                prediction_metrics = copy_dict(self.complex_model.aux["log"])
+            # A complex PDB already on disk is a leftover from a job killed between
+            # the save_pdb below and the removal in _process_mpnn_design. It can never
+            # stand in for this model's statistics, because those live only in this
+            # call's `prediction_stats`: skipping the prediction left pass_af2_filters at
+            # its initial True -- so the per-model pLDDT/pTM/i_pTM/pAE gate never ran --
+            # and then raised KeyError in the caller, which the broad handler turned into
+            # a silently dropped design. Redo the work, as _holds_a_structure does for a
+            # half-written relax.
+            if os.path.exists(complex_pdb):
+                os.remove(complex_pdb)
 
-                # Extract statistics
-                stats = {
-                    'pLDDT': round(prediction_metrics['plddt'], 2),
-                    'pTM': round(prediction_metrics['ptm'], 2),
-                    'i_pTM': round(prediction_metrics['i_ptm'], 2),
-                    'actifpTM': round(prediction_metrics.get('actifptm', 0.0), 2),
-                    'pAE': round(prediction_metrics['pae'], 2),
-                    'i_pAE': round(prediction_metrics['i_pae'], 2)
-                }
-                prediction_stats[model_num + 1] = stats
+            # Run prediction
+            self.complex_model.predict(
+                seq=binder_sequence,
+                models=[model_num],
+                num_recycles=self._num_recycles,
+                verbose=False
+            )
+            self.complex_model.save_pdb(complex_pdb)
+            prediction_metrics = copy_dict(self.complex_model.aux["log"])
 
-                # Check AF2 filters
-                filter_conditions = [
-                    (f"{model_num+1}_pLDDT", 'plddt', '>='),
-                    (f"{model_num+1}_pTM", 'ptm', '>='),
-                    (f"{model_num+1}_i_pTM", 'i_ptm', '>='),
-                    (f"{model_num+1}_pAE", 'pae', '<='),
-                    (f"{model_num+1}_i_pAE", 'i_pae', '<='),
-                ]
+            # Extract statistics
+            stats = {
+                'pLDDT': round(prediction_metrics['plddt'], 2),
+                'pTM': round(prediction_metrics['ptm'], 2),
+                'i_pTM': round(prediction_metrics['i_ptm'], 2),
+                # No default: 0.0 is a legitimate actifpTM (no confident contacts),
+                # so defaulting would make an unmeasured interface indistinguishable
+                # from a measured bad one.
+                'actifpTM': (round(prediction_metrics['actifptm'], 2)
+                             if 'actifptm' in prediction_metrics else None),
+                'pAE': round(prediction_metrics['pae'], 2),
+                'i_pAE': round(prediction_metrics['i_pae'], 2)
+            }
+            prediction_stats[model_num + 1] = stats
 
-                for filter_name, metric_key, comparison in filter_conditions:
-                    threshold = filters.get_filter(filter_name)
-                    if threshold is not None:
-                        threshold_value = threshold.get("threshold")
-                        value = prediction_metrics[metric_key]
-                        if threshold_value is not None and (
-                            (comparison == '>=' and value < threshold_value)
-                            or (comparison == '<=' and value > threshold_value)
-                        ):
-                            pass_af2_filters = False
-                            filter_failures[filter_name] = (
-                                filter_failures.get(filter_name, 0) + 1)
+            # Check AF2 filters
+            filter_conditions = [
+                (f"{model_num+1}_pLDDT", 'plddt', '>='),
+                (f"{model_num+1}_pTM", 'ptm', '>='),
+                (f"{model_num+1}_i_pTM", 'i_ptm', '>='),
+                (f"{model_num+1}_pAE", 'pae', '<='),
+                (f"{model_num+1}_i_pAE", 'i_pae', '<='),
+            ]
 
-                if not pass_af2_filters:
-                    break
+            for filter_name, metric_key, comparison in filter_conditions:
+                threshold = filters.get_filter(filter_name)
+                if threshold is not None:
+                    threshold_value = threshold.get("threshold")
+                    value = prediction_metrics[metric_key]
+                    if threshold_value is not None and (
+                        (comparison == '>=' and value < threshold_value)
+                        or (comparison == '<=' and value > threshold_value)
+                    ):
+                        pass_af2_filters = False
+                        filter_failures[filter_name] = (
+                            filter_failures.get(filter_name, 0) + 1)
+
+            if not pass_af2_filters:
+                break
 
         # Update failure CSV
         if filter_failures:
@@ -262,35 +276,55 @@ class PredictionEngine:
                 f"{mpnn_design_name}_model{model_num+1}.pdb"
             )
 
-            if not os.path.exists(binder_alone_pdb):
-                # Run prediction
-                self.binder_model.predict(
-                    models=[model_num],
-                    num_recycles=self._num_recycles,
-                    verbose=False
+            # A monomer PDB already on disk is a leftover: from a job killed between the
+            # save_pdb below and the removal in _process_mpnn_design, or from a second job
+            # designing the same name on a filesystem without flock, which
+            # _claim_trajectory warns about and then continues through. It can never stand
+            # in for this model's statistics, because those live only in this call's
+            # `binder_stats`: skipping the prediction left no entry for the model, and the
+            # caller then raised KeyError on binder_statistics[model_num + 1], which the
+            # broad handler in _process_trajectory turned into a silently dropped design.
+            # Redo the work, exactly as predict_binder_complex does for a leftover complex.
+            if os.path.exists(binder_alone_pdb):
+                os.remove(binder_alone_pdb)
+
+            # Run prediction
+            self.binder_model.predict(
+                models=[model_num],
+                num_recycles=self._num_recycles,
+                verbose=False
+            )
+            self.binder_model.save_pdb(binder_alone_pdb)
+            prediction_metrics = copy_dict(self.binder_model.aux["log"])
+
+            # Align to trajectory binder
+            # Ported from upstream BindCraft 7cd4ace: a failed binder alignment
+            # should warn and continue rather than abort the whole design loop.
+            alignment_failed = False
+            try:
+                self.scorer.align_structures(
+                    trajectory_pdb,
+                    binder_alone_pdb,
+                    binder_chain,
+                    "A"
                 )
-                self.binder_model.save_pdb(binder_alone_pdb)
-                prediction_metrics = copy_dict(self.binder_model.aux["log"])
+            except Exception as e:
+                print(f"Warning: binder alignment failed for {binder_alone_pdb}: {e}")
+                alignment_failed = True
 
-                # Align to trajectory binder
-                # Ported from upstream BindCraft 7cd4ace: a failed binder alignment
-                # should warn and continue rather than abort the whole design loop.
-                try:
-                    self.scorer.align_structures(
-                        trajectory_pdb,
-                        binder_alone_pdb,
-                        binder_chain,
-                        "A"
-                    )
-                except Exception as e:
-                    print(f"Warning: binder alignment failed for {binder_alone_pdb}: {e}")
-
-                # Extract statistics
-                stats = {
-                    'pLDDT': round(prediction_metrics['plddt'], 2),
-                    'pTM': round(prediction_metrics['ptm'], 2),
-                    'pAE': round(prediction_metrics['pae'], 2)
-                }
-                binder_stats[model_num + 1] = stats
+            # Extract statistics
+            stats = {
+                'pLDDT': round(prediction_metrics['plddt'], 2),
+                'pTM': round(prediction_metrics['ptm'], 2),
+                'pAE': round(prediction_metrics['pae'], 2)
+            }
+            if alignment_failed:
+                # Binder_RMSD is measured WITHOUT superposing, so this alignment is
+                # what makes the number mean anything. Seed it as a missing
+                # measurement so the caller does not report the distance between two
+                # arbitrarily placed copies as a real RMSD -- that reads as a floppy
+                # binder and sends a good design to Rejected/.
+                stats['Binder_RMSD'] = None
+            binder_stats[model_num + 1] = stats
 
         return binder_stats

@@ -1,6 +1,7 @@
 """Main BindCraft orchestrator - coordinates the complete pipeline"""
 
 import copy
+import fcntl
 import gc
 import os
 import shutil
@@ -17,6 +18,7 @@ from src.config.settings import DESIGN_MODES, TrajectorySettings
 from ..analysis import SequenceAnalyzer, StructureAnalyzer
 from ..scoring import FilterEngine, RosettaScorer
 from ..utils import DataFrameManager, FileManager, SystemValidator, phase_timer
+from ..utils.dataframe_manager import _exclusive
 from .mpnn_optimizer import MPNNOptimizer
 from .prediction import PredictionEngine
 from .seed_pool import SeedPool
@@ -102,6 +104,14 @@ class BinderDesigner:
         # Trajectories that raised during metrics/scoring/MPNN since the last one that
         # did not. See the handler in _process_trajectory.
         self._processing_failures = 0
+        # The seed and helicity of the trajectory being processed. Recorded here rather
+        # than re-derived further down: the seed used to be parsed back out of the design
+        # name, which breaks on any binder_name containing '_s', and helicity was written
+        # to the MPNN table as a hardcoded 0.0. See _prepare_mpnn_data.
+        self._current_seed = None
+        self._current_helicity = None
+        # Open file handle holding this job's claim on the running trajectory.
+        self._trajectory_claim = None
 
     def _seed_run_rng(self) -> None:
         """Make a run's sequence of trajectory seeds and lengths reproducible.
@@ -221,9 +231,59 @@ class BinderDesigner:
         self.script_start_time = time.time()
 
         self._check_model()
+        self._check_trajectory_names_can_vary()
 
         if self.settings.advanced.save_starting_stats:
             self._save_starting_stats()
+
+    def _check_trajectory_names_can_vary(self) -> None:
+        """Refuse a configuration in which the design loop could never stop.
+
+        A trajectory is named ``{binder_name}_l{length}_s{seed}``, and the loop returns
+        immediately when that name already exists on disk. ``BINDCRAFT_FIXED_SEED`` pins
+        the seed for the whole run, so the binder length is the only thing left to tell two
+        trajectories apart. With one possible length the first trajectory finishes and
+        every iteration after it draws the same name and returns at once.
+
+        That only matters when nothing can end the run. ``check_n_trajectories`` counts PDB
+        files, which stop growing, and the accepted count stops growing too, so with no
+        trajectory limit the loop spins at 100% of a core, holding the GPU, until walltime
+        -- and still exits 0.
+
+        A pinned seed with a limit is a different thing and a supported one:
+        ``experiments/gen_equiv`` compares two engines on a single trajectory with
+        ``lengths: [70]``, ``BINDCRAFT_FIXED_SEED`` and ``max_trajectories: 1``. The limit
+        ends that run after the one trajectory, so it is left alone.
+
+        ``enable_rejection_check`` does not count as a limit. It stops the run only while
+        the acceptance rate stays below ``acceptance_rate``, and the designs from the one
+        trajectory that did run can hold it above that forever.
+        """
+        if not os.environ.get("BINDCRAFT_FIXED_SEED"):
+            return
+
+        # False and None both mean "no limit"; see check_n_trajectories.
+        if self.settings.advanced.max_trajectories not in (False, None):
+            return
+
+        if self.seed_pool is not None:
+            # A seeded trajectory takes its length from the seed sequence.
+            lengths = sorted({len(sequence) for sequence in self.seed_pool.seqs})
+        else:
+            lengths = list(range(min(self.settings.target.lengths),
+                                 max(self.settings.target.lengths) + 1))
+        if len(lengths) > 1:
+            return
+
+        raise ValueError(
+            "BINDCRAFT_FIXED_SEED pins every trajectory of this run to one seed, only one "
+            f"binder length is possible ({lengths[0]}), and max_trajectories sets no "
+            "limit. Every trajectory would therefore carry the same name: the first would "
+            "run and the design loop would then spin on a held GPU until walltime, "
+            "designing nothing and still exiting 0. Set max_trajectories, widen `lengths`, "
+            "or unset BINDCRAFT_FIXED_SEED and set `run_seed` instead, which makes a run "
+            "reproducible without making its trajectories identical."
+        )
 
     def _run_design_loop(self) -> None:
         """Main design loop"""
@@ -246,8 +306,12 @@ class BinderDesigner:
                       f"{self.settings.target.number_of_final_designs}", flush=True)
                 last_state = state
 
-            # Run one trajectory iteration
-            self._run_trajectory_iteration()
+            # Run one trajectory iteration. The claim is released on every exit path,
+            # including an exception, so a failed trajectory can be retried.
+            try:
+                self._run_trajectory_iteration()
+            finally:
+                self._release_trajectory_claim()
 
             # Increment counter and cleanup
             self.trajectory_n += 1
@@ -315,9 +379,15 @@ class BinderDesigner:
 
         # Generate design name
         design_name = f"{self.settings.target.binder_name}_l{length}_s{seed}"
+        self._current_seed = seed
+        self._current_helicity = helicity_value
 
         # Check if trajectory already exists
         if FileManager.check_trajectory_exists(design_name, self.paths):
+            return
+
+        # Then claim it, so a second job does not redo the same work concurrently.
+        if not self._claim_trajectory(design_name):
             return
 
         print(f"Starting trajectory: {design_name}")
@@ -435,17 +505,70 @@ class BinderDesigner:
             design_name, trajectory, length, seed, helicity_value, trajectory_time_text
         )
 
+    def _claim_trajectory(self, design_name: str) -> bool:
+        """Take an exclusive claim on ``design_name``, or report that another job has it.
+
+        ``check_trajectory_exists`` only reads, and nothing is written to claim the name
+        until the trajectory finishes roughly thirty minutes later, so two jobs sharing a
+        ``design_path`` both saw "absent" and both ran it: the same PDB written twice and
+        two rows carrying the same ``Design``.
+
+        The claim is an ``flock`` rather than the presence of a marker file, because the
+        kernel releases an ``flock`` when the holder dies. A walltime kill is the usual
+        way these jobs end, and a marker left behind by one would have blocked that
+        trajectory for good -- breaking the requeue the marker was meant to protect.
+        A filesystem without ``flock`` degrades to the old behaviour, with a warning.
+        """
+        path = os.path.join(self.paths["Trajectory"], f".claim-{design_name}")
+        try:
+            handle = open(path, "w")  # noqa: SIM115 - released in _release_trajectory_claim
+        except OSError as exc:
+            print(f"WARNING: cannot create a claim for {design_name} "
+                  f"({type(exc).__name__}: {exc}); proceeding unclaimed")
+            return True
+        try:
+            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            handle.close()
+            print(f"Trajectory {design_name} is already running in another job; skipping")
+            return False
+        except OSError as exc:
+            # No flock on this filesystem. Nothing is serialised, which is what happened
+            # before this method existed, so carry on rather than refuse to design.
+            print(f"WARNING: flock unavailable for {design_name} ({exc}); "
+                  "trajectories are NOT serialised between jobs")
+            handle.close()
+            return True
+        self._trajectory_claim = handle
+        return True
+
+    def _release_trajectory_claim(self) -> None:
+        """Drop the claim taken by :meth:`_claim_trajectory`, if any."""
+        handle, self._trajectory_claim = self._trajectory_claim, None
+        if handle is not None:
+            handle.close()
+
     def _record_seed_assignment(self, design_name, seed_id, sequence) -> None:
         """Append which seed started this trajectory.
 
         Written as its own file rather than as a column on trajectory_stats.csv, because
         the downstream pipeline parses that table and the design name format by position.
         """
-        new = not os.path.exists(self.seed_assignments_csv)
-        with open(self.seed_assignments_csv, 'a') as f:
-            if new:
+        # Serialised, and the header decided from the inode under the lock -- the same
+        # shape as phase_timer.record. An existence probe outside the open let two jobs
+        # both write a header, and the buffered write flushed after any lock was gone, so
+        # on NFS one row could overwrite another.
+        with (
+            _exclusive(self.seed_assignments_csv),
+            open(self.seed_assignments_csv, 'a') as f,
+        ):
+            if os.fstat(f.fileno()).st_size == 0:
                 f.write("trajectory_n,design_name,seed_id,seed_len,seed_sequence\n")
-            f.write(f"{self.trajectory_n},{design_name},{seed_id},{len(sequence)},{sequence}\n")
+            f.write(
+                f"{self.trajectory_n},{design_name},{seed_id},"
+                f"{len(sequence)},{sequence}\n"
+            )
+            f.flush()
 
     def _process_trajectory(
         self,
@@ -860,16 +983,21 @@ class BinderDesigner:
             )
 
             if os.path.exists(binder_pdb):
-                # Ported from upstream BindCraft 9ad863b: a failed RMSD calculation
-                # should warn and fall back to None rather than crash the batch.
-                rmsd_binder = None
-                try:
-                    rmsd_binder = self.scorer.calculate_unaligned_rmsd(
-                        trajectory_pdb, binder_pdb, binder_chain, "A"
-                    )
-                except Exception as e:
-                    print(f"Warning: unaligned RMSD calculation failed for {binder_pdb}: {e}")
-                binder_statistics[model_num + 1]['Binder_RMSD'] = rmsd_binder
+                # 'Binder_RMSD' is present already only when predict_binder_alone
+                # recorded a failed alignment. Measuring without superposition would then
+                # give the distance between two arbitrarily placed copies.
+                if 'Binder_RMSD' not in binder_statistics[model_num + 1]:
+                    # Ported from upstream BindCraft 9ad863b: a failed RMSD calculation
+                    # should warn and fall back to None rather than crash the batch.
+                    rmsd_binder = None
+                    try:
+                        rmsd_binder = self.scorer.calculate_unaligned_rmsd(
+                            trajectory_pdb, binder_pdb, binder_chain, "A"
+                        )
+                    except Exception as e:
+                        print("Warning: unaligned RMSD calculation failed for "
+                              f"{binder_pdb}: {e}")
+                    binder_statistics[model_num + 1]['Binder_RMSD'] = rmsd_binder
 
                 if self.settings.advanced.remove_binder_monomer:
                     os.remove(binder_pdb)
@@ -998,10 +1126,15 @@ class BinderDesigner:
 
         phase_timer.record("mpnn_generate_sequences", time.time() - _phase_t,
                            self.trajectory_n, design_name)
-        # Get existing sequences
-        existing_mpnn_sequences = set(
-            pd.read_csv(self.mpnn_csv, usecols=['Sequence'])['Sequence'].values
-        )
+        # Under the file's own lock. Every job in a batch appends to this CSV through a
+        # buffered handle, so an unlocked read can land mid-row and raise ParserError --
+        # which the handler in _process_trajectory turns into a discarded trajectory and a
+        # consecutive-failure tick, after the GPU work is already paid for.
+        # SystemValidator.rank_designs takes the same lock to read the same file.
+        with _exclusive(self.mpnn_csv):
+            existing_mpnn_sequences = set(
+                pd.read_csv(self.mpnn_csv, usecols=['Sequence'])['Sequence'].values
+            )
 
         # Filter sequences
         mpnn_sequences = self.mpnn_opt.filter_sequences(
@@ -1165,16 +1298,21 @@ class BinderDesigner:
             )
 
             if os.path.exists(mpnn_binder_pdb):
-                # Ported from upstream BindCraft 9ad863b: a failed RMSD calculation
-                # should warn and fall back to None rather than crash the batch.
-                rmsd_binder = None
-                try:
-                    rmsd_binder = self.scorer.calculate_unaligned_rmsd(
-                        trajectory_pdb, mpnn_binder_pdb, binder_chain, "A"
-                    )
-                except Exception as e:
-                    print(f"Warning: unaligned RMSD calculation failed for {mpnn_binder_pdb}: {e}")
-                binder_statistics[model_num + 1]['Binder_RMSD'] = rmsd_binder
+                # 'Binder_RMSD' is present already only when predict_binder_alone
+                # recorded a failed alignment. Measuring without superposition would then
+                # give the distance between two arbitrarily placed copies.
+                if 'Binder_RMSD' not in binder_statistics[model_num + 1]:
+                    # Ported from upstream BindCraft 9ad863b: a failed RMSD calculation
+                    # should warn and fall back to None rather than crash the batch.
+                    rmsd_binder = None
+                    try:
+                        rmsd_binder = self.scorer.calculate_unaligned_rmsd(
+                            trajectory_pdb, mpnn_binder_pdb, binder_chain, "A"
+                        )
+                    except Exception as e:
+                        print("Warning: unaligned RMSD calculation failed for "
+                              f"{mpnn_binder_pdb}: {e}")
+                    binder_statistics[model_num + 1]['Binder_RMSD'] = rmsd_binder
 
                 if self.settings.advanced.remove_binder_monomer:
                     os.remove(mpnn_binder_pdb)
@@ -1301,9 +1439,14 @@ class BinderDesigner:
         filters_file = "filters"
         advanced_file = self.settings.advanced.design_algorithm
 
-        # Get seed and helicity from design name
-        seed = int(mpnn_design_name.split('_s')[1].split('_')[0])
-        helicity = 0.0  # Would need to track this
+        # Taken from the trajectory that produced this design, not parsed back out of
+        # its name. `split('_s')` split on the first '_s', which is inside the target's
+        # own name for anything like 'PDL1_scan' or 'IL7Ra_site2': that either raised
+        # ValueError mid-run or, for a name like 'target_s2', recorded seed 2 and made
+        # the design unreproducible. Helicity was a hardcoded 0.0, so the column was a
+        # constant even when random_helicity was sampling it per trajectory.
+        seed = self._current_seed
+        helicity = self._current_helicity
 
         # Positional: zipped against core_labels in
         # DataFrameManager.generate_dataframe_labels(). A label added there needs
@@ -1344,10 +1487,28 @@ class BinderDesigner:
 
     def _accept_design(self, mpnn_design_name: str, mpnn_data: list[Any], design_name: str) -> None:
         """Accept a design - copy files and update CSVs"""
-        # Find best model by pLDDT
-        plddt_values = {i: mpnn_data[i] for i in range(11, 16) if mpnn_data[i] is not None}
-        highest_plddt_key = int(max(plddt_values, key=plddt_values.get))
-        best_model_number = highest_plddt_key - 10
+        # Best model by pLDDT, resolved by column NAME. These were the literal indices
+        # 11..16, which silently tracked the order of the list built in
+        # _prepare_mpnn_data: reordering a label there passes insert_data's length check
+        # (its docstring says so) and would then have chosen the best model by a
+        # different metric and delivered the wrong PDB.
+        plddt_values = {}
+        for model in range(1, 6):
+            value = mpnn_data[self.design_labels.index(f"{model}_pLDDT")]
+            if value is not None:
+                plddt_values[model] = value
+
+        if not plddt_values:
+            # Reachable only if every model's statistics are missing, which the filters
+            # now reject (see FilterEngine.check_filters). Raise rather than let max()
+            # fail on an empty sequence: the design is already in mpnn_design_stats.csv
+            # and counted as passing, so dropping it silently leaves the accepted count
+            # and the Accepted/ folder disagreeing.
+            raise ValueError(
+                f"{mpnn_design_name} passed the filters with no pLDDT on any model"
+            )
+
+        best_model_number = max(plddt_values, key=plddt_values.get)
 
         best_model_pdb = os.path.join(
             self.paths["MPNN/Relaxed"],
@@ -1382,7 +1543,22 @@ class BinderDesigner:
                 break
 
     def _finalize_pipeline(self) -> None:
-        """Finalize pipeline - print statistics"""
+        """Rank whatever was accepted, then print statistics."""
+        # check_accepted_designs ranks only when the accepted count reaches
+        # number_of_final_designs, so a run stopped by max_trajectories or by the
+        # acceptance-rate monitor -- or one that simply ran out of work -- used to end with
+        # an empty Accepted/Ranked and a blank Rank column, while the closing banner still
+        # told the user to read both. rank_designs is idempotent, so a run that already
+        # ranked pays for one relist here.
+        accepted = [
+            f for f in os.listdir(self.paths["Accepted"])
+            if f.endswith('.pdb') and not f.startswith('.')
+        ]
+        if accepted:
+            SystemValidator.rank_designs(
+                self.paths, self.mpnn_csv, self.final_labels, self.final_csv,
+                self.settings.advanced, self.design_labels)
+
         elapsed_time = time.time() - self.script_start_time
         elapsed_text = self._format_time(elapsed_time)
 
@@ -1517,40 +1693,82 @@ class BinderDesigner:
         settings_file = os.path.basename(self.settings.target.design_path)
         advanced_file = self.settings.advanced.design_algorithm
 
-        starting_data = [
-            design_name, self.settings.advanced.design_algorithm, length, 0,
-            0.0, self.settings.target.target_hotspot_residues,
-            binder_sequence, interface_residues,
-            af2_metrics['plddt'], af2_metrics['ptm'], af2_metrics['i_ptm'],
-            af2_metrics['pae'], af2_metrics['i_pae'],
-            i_plddt, ss_plddt,
-            num_clashes, num_clashes_relaxed,
-            interface_scores['binder_score'],
-            interface_scores['surface_hydrophobicity'],
-            interface_scores['interface_sc'],
-            interface_scores['interface_packstat'],
-            interface_scores['interface_dG'],
-            interface_scores['interface_dSASA'],
-            interface_scores['interface_dG_SASA_ratio'],
-            interface_scores['interface_fraction'],
-            interface_scores['interface_hydrophobicity'],
-            interface_scores['interface_nres'],
-            interface_scores['interface_interface_hbonds'],
-            interface_scores['interface_hbond_percentage'],
-            interface_scores['interface_delta_unsat_hbonds'],
-            interface_scores['interface_delta_unsat_hbonds_percentage'],
-            alpha_interface, beta_interface, loops_interface,
-            alpha, beta, loops,
-            interface_AA, target_rmsd,
-            "0 hours, 0 minutes, 0 seconds", seq_notes,
-            settings_file, "filters", advanced_file,
-            af2_metrics.get('iptm_score'),
-            af2_metrics.get('ipsae_score'),
-            af2_metrics.get('actifptm_score'),
-        ]
+        # Keyed by column name and written with insert_row, not a positional list through
+        # insert_data. trajectory_labels has gained seven columns since that list was last
+        # touched -- the anti-hotspot trio, clash_rep, tgt_excl, tgt_anch and pLDDT_tier --
+        # so the row carried 47 values against a 54-column header and insert_data's length
+        # check refused it: save_starting_stats raised ValueError and killed the run, after
+        # paying for the AF2 prediction and the relax above. insert_row orders values
+        # against the header on disk and names any column that is missing, so the next
+        # column added here fails loudly at the one place that has to change.
+        starting_row = {
+            'Design': design_name,
+            'Protocol': self.settings.advanced.design_algorithm,
+            'Length': length,
+            'Seed': 0,
+            'Helicity': 0.0,
+            'Target_Hotspot': self.settings.target.target_hotspot_residues,
+            'Sequence': binder_sequence,
+            'InterfaceResidues': interface_residues,
+            'pLDDT': af2_metrics['plddt'],
+            'pTM': af2_metrics['ptm'],
+            'i_pTM': af2_metrics['i_ptm'],
+            'pAE': af2_metrics['pae'],
+            'i_pAE': af2_metrics['i_pae'],
+            'i_pLDDT': i_plddt,
+            'ss_pLDDT': ss_plddt,
+            'Unrelaxed_Clashes': num_clashes,
+            'Relaxed_Clashes': num_clashes_relaxed,
+            'Binder_Energy_Score': interface_scores['binder_score'],
+            'Surface_Hydrophobicity': interface_scores['surface_hydrophobicity'],
+            'ShapeComplementarity': interface_scores['interface_sc'],
+            'PackStat': interface_scores['interface_packstat'],
+            'dG': interface_scores['interface_dG'],
+            'dSASA': interface_scores['interface_dSASA'],
+            'dG/dSASA': interface_scores['interface_dG_SASA_ratio'],
+            'Interface_SASA_%': interface_scores['interface_fraction'],
+            'Interface_Hydrophobicity': interface_scores['interface_hydrophobicity'],
+            'n_InterfaceResidues': interface_scores['interface_nres'],
+            'n_InterfaceHbonds': interface_scores['interface_interface_hbonds'],
+            'InterfaceHbondsPercentage': interface_scores['interface_hbond_percentage'],
+            'n_InterfaceUnsatHbonds': interface_scores['interface_delta_unsat_hbonds'],
+            'InterfaceUnsatHbondsPercentage': interface_scores[
+                'interface_delta_unsat_hbonds_percentage'
+            ],
+            'Interface_Helix%': alpha_interface,
+            'Interface_BetaSheet%': beta_interface,
+            'Interface_Loop%': loops_interface,
+            'Binder_Helix%': alpha,
+            'Binder_BetaSheet%': beta,
+            'Binder_Loop%': loops,
+            'InterfaceAAs': interface_AA,
+            'Target_RMSD': target_rmsd,
+            'TrajectoryTime': "0 hours, 0 minutes, 0 seconds",
+            'Notes': seq_notes,
+            'TargetSettings': settings_file,
+            'Filters': "filters",
+            'AdvancedSettings': advanced_file,
+            # Read off the prediction log, not af2_metrics: that dict is built from five
+            # named keys and never carries these three, so the columns came out empty
+            # whatever the run had registered.
+            'iptm_score': prediction_metrics.get('iptm_score'),
+            'ipsae_score': prediction_metrics.get('ipsae_score'),
+            'actifptm_score': prediction_metrics.get('actifptm_score'),
+            'Target_AntiHotspot': getattr(self.settings.target, 'anti_hotspot_residues', ''),
+            # The rest of the header belongs to a trajectory rather than to an input
+            # structure: the occupancy is measured in the trajectory's own numbering, and
+            # the three steric values come from loss terms only a trajectory registers.
+            # None rather than 0, because every one of them is lower-is-better.
+            'n_AntiHotspotInterfaceResidues': None,
+            'AntiHotspotInterfaceFraction': None,
+            'clash_rep': None,
+            'tgt_excl': None,
+            'tgt_anch': None,
+            'pLDDT_tier': 'standard',
+        }
 
         DataFrameManager.create_dataframe(self.starting_csv, self.trajectory_labels)
-        DataFrameManager.insert_data(self.starting_csv, starting_data)
+        DataFrameManager.insert_row(self.starting_csv, starting_row)
 
         print(f"Starting stats saved to {self.starting_csv}")
         print(f"  pLDDT={af2_metrics['plddt']}, i_pTM={af2_metrics['i_ptm']}, "
@@ -1571,8 +1789,11 @@ class BinderDesigner:
                         continue
                     residues.append((resseq, icode, res.get_resname()))
                 if residues:
+                    # The full numbering used to be printed here, which is a line of
+                    # several hundred numbers per chain at the top of every run's log.
+                    print(f"  {len(residues)} residues, numbered "
+                          f"{residues[0][0]}-{residues[-1][0]}")
                     print("  First 10 residues:", residues[:10])
-                    print("  Residue numbers:", [r[0] for r in residues])
 
     @staticmethod
     def _format_time(seconds: float) -> str:

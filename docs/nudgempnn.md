@@ -24,10 +24,10 @@ trajectory sequence to the ProteinMPNN sequence, over the pilot's paired pool:
 | net charge | -0.16 |
 
 Hallucination is the hook for shape. ProteinMPNN is the hook for composition.
-Seven terms that were steered at the first hook — surface hydrophobicity, SAP,
+Seven terms used to steer at the first hook: surface hydrophobicity, SAP,
 off-epitope contact, buried unpaired polars, the cavity penalty, the
-interstitial-occupancy deficit and the ESM-2 naturalness loss — have been
-removed, and composition is steered at the second hook instead.
+interstitial-occupancy deficit and the ESM-2 naturalness loss. All seven are
+gone. Composition now steers at the second hook instead.
 
 That also makes the terms reusable: the package exports a `[L, 21]` matrix that
 official ProteinMPNN reads through `--bias_by_res_jsonl`, so a pipeline that is

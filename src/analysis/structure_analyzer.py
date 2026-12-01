@@ -605,13 +605,20 @@ class StructureAnalyzer:
         residues_starting = residues_starting[:min_length]
         residues_trajectory = residues_trajectory[:min_length]
 
-        atoms_starting = [residue['CA'] for residue in residues_starting if 'CA' in residue]
-        atoms_trajectory = [residue['CA'] for residue in residues_trajectory if 'CA' in residue]
+        # Paired together, not filtered apart. Filtering each list for 'CA' on its own
+        # and then truncating to the shorter shifted every pair after the first residue
+        # missing a CA -- common in a crystal structure -- and Superimposer then returned
+        # a confident RMSD computed over the wrong correspondence.
+        pairs = [
+            (start['CA'], traj['CA'])
+            for start, traj in zip(residues_starting, residues_trajectory, strict=True)
+            if 'CA' in start and 'CA' in traj
+        ]
+        if not pairs:
+            return None
 
-        # Ensure both atom lists have the same length after CA filtering
-        min_atoms = min(len(atoms_starting), len(atoms_trajectory))
-        atoms_starting = atoms_starting[:min_atoms]
-        atoms_trajectory = atoms_trajectory[:min_atoms]
+        atoms_starting = [start for start, _ in pairs]
+        atoms_trajectory = [traj for _, traj in pairs]
 
         sup = Superimposer()
         sup.set_atoms(atoms_starting, atoms_trajectory)

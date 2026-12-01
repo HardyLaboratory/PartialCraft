@@ -203,7 +203,7 @@ def test_a_stable_sort_actually_preserves_tied_order():
 def test_the_accepted_listing_is_sorted():
     """Directory order decided which model file was delivered for a design."""
     source = _source(VALIDATORS)
-    fn = _function(VALIDATORS, "check_accepted_designs")
+    fn = _function(VALIDATORS, "rank_designs")
     body = ast.get_source_segment(source, fn)
     assert "sorted(" in body, (
         "os.listdir order must not decide which {design}_model{N}.pdb is ranked")

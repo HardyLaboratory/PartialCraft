@@ -472,38 +472,7 @@ class TrajectoryGenerator:
         # Run design algorithm
         self._run_design_algorithm(design_models, greedy_tries, length, model_pdb_path, failure_csv)
 
-        # Save trajectory
-        final_plddt = self._get_best_plddt(length)
-        self.af_model.save_pdb(model_pdb_path)
-        self.af_model.aux["log"]["terminate"] = ""
-
-        # Validate trajectory quality
-        termination_reason = self._validate_trajectory(model_pdb_path, final_plddt, failure_csv)
-
-        if termination_reason:
-            self.af_model.aux["log"]["terminate"] = termination_reason
-            shutil.move(model_pdb_path, self.design_paths[f"Trajectory/{termination_reason}"])
-
-        # Save outputs
-        self.af_model.get_seqs()
-        if self.advanced_settings.save_design_trajectory_plots:
-            self._plot_trajectory(design_name)
-
-        if self.advanced_settings.save_design_animations:
-            plots = self.af_model.animate(dpi=150)
-            with open(
-                os.path.join(self.design_paths["Trajectory/Animation"], f"{design_name}.html"), "w"
-            ) as f:
-                f.write(plots)
-            plt.close('all')
-
-        if self.advanced_settings.save_trajectory_pickle:
-            with open(
-                os.path.join(self.design_paths["Trajectory/Pickle"], f"{design_name}.pickle"), "wb"
-            ) as handle:
-                pickle.dump(self.af_model.aux['all'], handle, protocol=pickle.HIGHEST_PROTOCOL)
-
-        return self.af_model
+        return self._finish_trajectory(design_name, length, model_pdb_path, failure_csv)
 
     def generate_partial_hallucination_trajectory(
         self,
@@ -567,7 +536,12 @@ class TrajectoryGenerator:
         _build_start = time.time()
         self.af_model = mk_partial_binder_af_model(
             protocol="partial_binder",
-            debug=True,
+            # False, as the other two paths already pass. debug=True makes the model hang
+            # aux["debug"] = {"inputs", "outputs"} off every evaluation (af/model.py), and
+            # the best-so-far bookkeeping deep-copies that whole dict (af/design.py), so
+            # AlphaFold2's raw pair representations and distograms were retained for the
+            # length of every partial trajectory. Nothing reads aux["debug"].
+            debug=False,
             use_templates=True,
             data_dir=self.advanced_settings.af_params_dir,
             use_multimer=self.advanced_settings.use_multimer_design,
@@ -587,7 +561,6 @@ class TrajectoryGenerator:
         positions = trajectory_settings.positions
         print(f'Using positions from settings: {positions=}')
 
-        len(positions.split(','))
         print(f"target chain fixed at: {trajectory_settings.target_fixed_positions}")
 
         # Get length adjustments and terminal extensions from trajectory_settings
@@ -751,39 +724,7 @@ class TrajectoryGenerator:
         #                  f"{self.advanced_settings.design_algorithm}")
         self._run_design_algorithm(design_models, greedy_tries, length, model_pdb_path, failure_csv)
 
-        #  Save trajectory
-        final_plddt = self._get_best_plddt(length)
-        self.af_model.save_pdb(model_pdb_path)
-        self.af_model.aux["log"]["terminate"] = ""
-
-        # Validate trajectory quality
-        termination_reason = self._validate_trajectory(model_pdb_path, final_plddt, failure_csv)
-
-        if termination_reason:
-            self.af_model.aux["log"]["terminate"] = termination_reason
-            shutil.move(model_pdb_path, self.design_paths[f"Trajectory/{termination_reason}"])
-
-        # Save outputs
-        seqs = self.af_model.get_seqs()
-        print(f'{seqs=}')
-        if self.advanced_settings.save_design_trajectory_plots:
-            self._plot_trajectory(design_name)
-
-        if self.advanced_settings.save_design_animations:
-            plots = self.af_model.animate(dpi=150)
-            with open(
-                os.path.join(self.design_paths["Trajectory/Animation"], f"{design_name}.html"), "w"
-            ) as f:
-                f.write(plots)
-            plt.close('all')
-
-        if self.advanced_settings.save_trajectory_pickle:
-            with open(
-                os.path.join(self.design_paths["Trajectory/Pickle"], f"{design_name}.pickle"), "wb"
-            ) as handle:
-                pickle.dump(self.af_model.aux['all'], handle, protocol=pickle.HIGHEST_PROTOCOL)
-
-        return self.af_model
+        return self._finish_trajectory(design_name, length, model_pdb_path, failure_csv)
 
 
     def generate_binder_redesign_trajectory(
@@ -857,16 +798,30 @@ class TrajectoryGenerator:
             print(f"Positions to redesign: {trajectory_settings.positions}")
             print(f"fix_seq: {self.advanced_settings.fix_seq}")
 
+        # This protocol cannot hold positions, so accepting them would be a lie. The
+        # model is built with protocol="binder", which dispatches to _prep_binder --
+        # whose signature has no `pos` and no `fix_seq`, so both vanish into **kwargs,
+        # and which never sets opt["fix_pos"]. BinderDesigner._motif_positions then finds
+        # nothing to withhold and returns "", so ProteinMPNN rewrites the motif too:
+        # every named position was redesigned by both stages, with no error and no log
+        # line. Refuse it here, as the partial path already refuses a missing `positions`
+        # (tests/unit/test_partial_positions_required.py).
+        if trajectory_settings.positions:
+            raise ValueError(
+                "design_mode 'binder_redesign' cannot hold `positions` fixed: its "
+                "AlphaFold2 protocol has no fixed-position support, so the residues "
+                f"named ({trajectory_settings.positions!r}) would be redesigned by both "
+                "AlphaFold2 and ProteinMPNN while appearing to be held. Use design_mode "
+                "'partial' to hold named segments, or remove `positions` to redesign the "
+                "whole binder."
+            )
+
         self._resolve_anti_hotspot_settings(trajectory_settings)
 
         self.af_model.prep_inputs(
             pdb_filename=starting_pdb,
             chain=chain,
             binder_chain=binder_chain,
-            pos=','.join(
-                f'{binder_chain}{r.strip()}' if not r.strip()[0].isalpha() else r.strip()
-                for r in trajectory_settings.positions.split(',')
-            ) if trajectory_settings.positions else None,
             seed=seed,
             fix_seq=self.advanced_settings.fix_seq,
             rm_aa=omit_aas,
@@ -905,21 +860,29 @@ class TrajectoryGenerator:
         # Run design algorithm
         self._run_design_algorithm(design_models, greedy_tries, length, model_pdb_path, failure_csv)
 
-        # Save trajectory
+        return self._finish_trajectory(design_name, length, model_pdb_path, failure_csv)
+
+    def _finish_trajectory(self, design_name, length, model_pdb_path, failure_csv):
+        """Save, validate and record a finished trajectory, and return the model.
+
+        One copy of the ending all three ``generate_*`` methods used to carry verbatim --
+        the same twenty-five lines three times, so a fix to one of them landed on
+        whichever design mode happened to be open. The only difference between the three
+        was a ``print(f'{seqs=}')`` in two of them, which dumped every sequence of every
+        trajectory to stdout; ``get_seqs()`` is still called for its side effect of
+        populating them.
+        """
         final_plddt = self._get_best_plddt(length)
         self.af_model.save_pdb(model_pdb_path)
         self.af_model.aux["log"]["terminate"] = ""
 
-        # Validate trajectory quality
         termination_reason = self._validate_trajectory(model_pdb_path, final_plddt, failure_csv)
 
         if termination_reason:
             self.af_model.aux["log"]["terminate"] = termination_reason
             shutil.move(model_pdb_path, self.design_paths[f"Trajectory/{termination_reason}"])
 
-        # Save outputs
-        seqs = self.af_model.get_seqs()
-        print(f'{seqs=}')
+        self.af_model.get_seqs()
         if self.advanced_settings.save_design_trajectory_plots:
             self._plot_trajectory(design_name)
 

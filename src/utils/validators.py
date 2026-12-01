@@ -2,7 +2,6 @@
 
 import os
 
-import jax
 import numpy as np
 
 
@@ -17,6 +16,14 @@ class SystemValidator:
         Returns:
             True if GPU available, False otherwise
         """
+        # Imported here, not at module scope. src/utils/__init__ imports this module, so a
+        # top-level import put jax in the way of every other util: DataFrameManager, the
+        # ranking and the phase timer all became unimportable without it, which is why four
+        # test suites could only be collected on a machine with jax installed -- and why one
+        # of them passed in CI solely because an unrelated suite had left a stub module
+        # named "jax" in sys.modules. Only this method needs the real thing.
+        import jax
+
         devices = jax.devices()
         has_gpu = any(device.platform == 'gpu' for device in devices)
 
@@ -89,11 +96,49 @@ class SystemValidator:
         target_settings,
         design_labels: list
     ) -> bool:
-        """
-        Check if required number of accepted designs reached and perform ranking
+        """Whether the run has enough accepted designs, ranking them if it has.
+
+        The ranking itself is :meth:`rank_designs`, which ``_finalize_pipeline`` also
+        calls, so a run that stops for any other reason still produces one.
 
         Returns:
             True if target reached, False otherwise
+        """
+        accepted_binders = [
+            f for f in os.listdir(design_paths["Accepted"])
+            if f.endswith('.pdb') and not f.startswith('.')
+        ]
+
+        if len(accepted_binders) >= target_settings.number_of_final_designs:
+            print(f"Target number {len(accepted_binders)} of designs reached! Reranking...")
+            SystemValidator.rank_designs(
+                design_paths, mpnn_csv, final_labels, final_csv,
+                advanced_settings, design_labels)
+            return True
+
+        return False
+
+    @staticmethod
+    def rank_designs(
+        design_paths,
+        mpnn_csv: str,
+        final_labels: list,
+        final_csv: str,
+        advanced_settings,
+        design_labels: list
+    ) -> None:
+        """Rank every accepted design into Accepted/Ranked and rewrite ``final_csv``.
+
+        Split out of :meth:`check_accepted_designs` so that it is reachable on every exit
+        from the design loop. It used to run only when the accepted count reached
+        ``number_of_final_designs``, so a run that stopped for any other reason --
+        ``max_trajectories``, the acceptance-rate monitor, or simply finishing its loop --
+        left ``Accepted/Ranked`` empty and every ``Rank`` cell blank, while the closing
+        banner still told the user to read both. ``_finalize_pipeline`` calls this too.
+
+        Idempotent: it clears ``Accepted/Ranked`` and rebuilds it from one snapshot taken
+        under the lock, so a second call after the target was already reached costs a
+        relist and produces the same ranking.
         """
         import contextlib
         import shutil
@@ -102,88 +147,86 @@ class SystemValidator:
 
         from .dataframe_manager import _exclusive, _write_atomic
 
-        accepted_binders = [
-            f for f in os.listdir(design_paths["Accepted"])
-            if f.endswith('.pdb') and not f.startswith('.')
-        ]
 
-        if len(accepted_binders) >= target_settings.number_of_final_designs:
-            print(f"Target number {len(accepted_binders)} of designs reached! Reranking...")
+        # Every job in the batch reaches this on the same loop iteration once the
+        # shared Accepted/ folder crosses the threshold, and _run_design_loop
+        # catches nothing from here. Unserialised, three things went wrong: two
+        # jobs both listed Accepted/Ranked and the second's os.remove raised
+        # FileNotFoundError, failing a job that had run correctly for hours; two
+        # jobs wrote the same {rank}_{name}.pdb at once; and final_df.to_csv
+        # replaced the whole of final_design_stats.csv with no lock, discarding
+        # every row insert_data had appended since this job's read.
+        with _exclusive(final_csv):
+            # Re-list under the lock so the ranking works from one snapshot.
+            # Sorted because the loop below breaks on the first filename matching
+            # a row, so with several {design}_model{N}.pdb for one design,
+            # directory order would decide which model is delivered as
+            # {rank}_{name}.pdb.
+            accepted_binders = sorted(
+                f for f in os.listdir(design_paths["Accepted"])
+                if f.endswith('.pdb') and not f.startswith('.')
+            )
 
-            # Every job in the batch reaches this on the same loop iteration once the
-            # shared Accepted/ folder crosses the threshold, and _run_design_loop
-            # catches nothing from here. Unserialised, three things went wrong: two
-            # jobs both listed Accepted/Ranked and the second's os.remove raised
-            # FileNotFoundError, failing a job that had run correctly for hours; two
-            # jobs wrote the same {rank}_{name}.pdb at once; and final_df.to_csv
-            # replaced the whole of final_design_stats.csv with no lock, discarding
-            # every row insert_data had appended since this job's read.
-            with _exclusive(final_csv):
-                # Re-list under the lock so the ranking works from one snapshot.
-                # Sorted because the loop below breaks on the first filename matching
-                # a row, so with several {design}_model{N}.pdb for one design,
-                # directory order would decide which model is delivered as
-                # {rank}_{name}.pdb.
-                accepted_binders = sorted(
-                    f for f in os.listdir(design_paths["Accepted"])
-                    if f.endswith('.pdb') and not f.startswith('.')
-                )
+            # Clear Ranked folder. Another job may have cleared it first.
+            for f in os.listdir(design_paths["Accepted/Ranked"]):
+                with contextlib.suppress(FileNotFoundError):
+                    os.remove(os.path.join(design_paths["Accepted/Ranked"], f))
 
-                # Clear Ranked folder. Another job may have cleared it first.
-                for f in os.listdir(design_paths["Accepted/Ranked"]):
-                    with contextlib.suppress(FileNotFoundError):
-                        os.remove(os.path.join(design_paths["Accepted/Ranked"], f))
-
-                # Load and sort designs. mergesort because pandas' default quicksort
-                # is unstable and Average_i_pTM is rounded to 2 dp, so ties are
-                # common and their rank order would otherwise vary between runs over
-                # identical data.
+            # Load and sort designs. mergesort because pandas' default quicksort
+            # is unstable and Average_i_pTM is rounded to 2 dp, so ties are
+            # common and their rank order would otherwise vary between runs over
+            # identical data.
+            # Under mpnn_csv's OWN lock: the enclosing block holds final_csv's, which
+            # excludes nothing here, and insert_data appends this file through a
+            # buffered handle, so a reader can land mid-row and get either a
+            # ParserError or a row with NaN-padded trailing fields.
+            with _exclusive(mpnn_csv):
                 design_df = pd.read_csv(mpnn_csv)
-                design_df = design_df.sort_values(
-                    'Average_i_pTM', ascending=False, kind='mergesort')
+            design_df = design_df.sort_values(
+                'Average_i_pTM', ascending=False, kind='mergesort')
 
-                # Create final dataframe
-                final_df = pd.DataFrame(columns=final_labels)
+            # Collected and built once at the end. Concatenating a one-row frame per
+            # design copied the whole table each time, and pandas now warns that the
+            # dtypes of such a concat against an empty frame are about to change.
+            rows = []
+            rank = 1
+            for _, row in design_df.iterrows():
+                for binder in accepted_binders:
+                    binder_name, model = binder.rsplit('_model', 1)
+                    if binder_name == row['Design']:
+                        row_data = {
+                            'Rank': rank,
+                            **{label: row[label] for label in design_labels},
+                        }
+                        rows.append(row_data)
 
-                # Rank designs
-                rank = 1
-                for _, row in design_df.iterrows():
-                    for binder in accepted_binders:
-                        binder_name, model = binder.rsplit('_model', 1)
-                        if binder_name == row['Design']:
-                            row_data = {
-                                'Rank': rank,
-                                **{label: row[label] for label in design_labels},
-                            }
-                            final_df = pd.concat(
-                                [final_df, pd.DataFrame([row_data])], ignore_index=True
-                            )
+                        old_path = os.path.join(design_paths["Accepted"], binder)
+                        new_path = os.path.join(
+                            design_paths["Accepted/Ranked"],
+                            f"{rank}_{binder_name}_model{model.rsplit('.', 1)[0]}.pdb"
+                        )
+                        shutil.copyfile(old_path, new_path)
 
-                            old_path = os.path.join(design_paths["Accepted"], binder)
-                            new_path = os.path.join(
-                                design_paths["Accepted/Ranked"],
-                                f"{rank}_{binder_name}_model{model.rsplit('.', 1)[0]}.pdb"
-                            )
-                            shutil.copyfile(old_path, new_path)
+                        rank += 1
+                        break
 
-                            rank += 1
-                            break
+            final_df = pd.DataFrame(rows, columns=final_labels)
 
-                # Renamed over the target rather than truncated in place, so a
-                # walltime kill here cannot leave the file the user is told to read
-                # zero bytes or half written.
-                _write_atomic(final_df, final_csv)
+            # Renamed over the target rather than truncated in place, so a
+            # walltime kill here cannot leave the file the user is told to read
+            # zero bytes or half written.
+            _write_atomic(final_df, final_csv)
 
-            # Zip folders if requested
+            # Inside the lock. zip_and_empty_folder removes each file once it is in
+            # the archive, and ZipFile rewrites the central directory on close, so
+            # two jobs zipping at once produce an archive listing only one job's
+            # files while the other job's files are already deleted -- unrecoverable.
             from .file_manager import FileManager
             if advanced_settings.zip_animations:
-                FileManager.zip_and_empty_folder(design_paths["Trajectory/Animation"], '.html')
+                FileManager.zip_and_empty_folder(
+                    design_paths["Trajectory/Animation"], '.html')
             if advanced_settings.zip_plots:
                 FileManager.zip_and_empty_folder(design_paths["Trajectory/Plots"], '.png')
-
-            return True
-
-        return False
 
     @staticmethod
     def load_helicity(advanced_settings, rng=None) -> float:

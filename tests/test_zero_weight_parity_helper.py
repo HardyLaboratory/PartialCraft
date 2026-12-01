@@ -1,10 +1,21 @@
 """The zero-weight parity battery, checked against terms that are known bad.
 
-Every check in :mod:`tests.zero_weight_parity` passes on the four terms in the
-engine, which says nothing about whether the check can fail. Each defect class
-the battery exists for is reproduced here as a toy loss term, and the check for
-that class is asserted to reject it. A check weakened to the point of being
+Each defect class the battery exists for is reproduced here as a toy loss term, and the
+check for that class is asserted to reject it. A check weakened to the point of being
 vacuous fails one of these.
+
+**These toys are the only terms the battery is ever run against.** No engine term --
+``add_clash_repulsion_loss``, ``add_anti_hotspot_penalty``, ``add_target_exclusion_loss``
+or ``add_target_anchor_loss`` -- is registered through :class:`Term` anywhere in this
+repository, so the battery currently validates only itself. Those four are checked by
+hand-rolled parity assertions in ``tests/unit/test_clash_repulsion_loss.py``,
+``tests/unit/test_anti_hotspot_penalty.py`` and
+``tests/unit/test_target_crop_exclusion.py`` instead.
+
+Registering them here would replace those hand-rolled assertions with one registry entry
+each, which is what the battery was built for. It needs the AlphaFold2 output fixtures
+those three suites already construct, so it is a real piece of work rather than a
+one-liner -- hence this note rather than a silent gap.
 """
 
 import numpy as np

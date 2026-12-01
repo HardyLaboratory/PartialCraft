@@ -48,26 +48,7 @@ class DesignPaths:
         """Get path by key"""
         return self._paths[key]
 
-    def get(self, key: str, default: str | None = None) -> str:
-        """Get path by key with optional default"""
-        return self._paths.get(key, default)
-
     @property
     def accepted(self) -> str:
         """Path to accepted designs"""
         return self._paths["Accepted"]
-
-    @property
-    def trajectory(self) -> str:
-        """Path to trajectories"""
-        return self._paths["Trajectory"]
-
-    @property
-    def mpnn(self) -> str:
-        """Path to MPNN designs"""
-        return self._paths["MPNN"]
-
-    @property
-    def rejected(self) -> str:
-        """Path to rejected designs"""
-        return self._paths["Rejected"]

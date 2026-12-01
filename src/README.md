@@ -48,7 +48,6 @@ src/
 | `AdvancedSettings` | Advanced design-algorithm and runtime settings. |
 | `FilterSettings` | Filter thresholds for design acceptance (`get_filter(key)`). |
 | `TrajectorySettings` | Per-trajectory parameters for a single design run. |
-| `PartialDesignSettings` | Marks which regions of an existing binder to redesign (partial mode). |
 | `DesignPaths` | Manages the output directory structure (`accepted`, `trajectory`, `mpnn`, `rejected`, …). |
 
 ### `design`
