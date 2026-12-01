@@ -196,6 +196,12 @@ class BinderDesigner:
     def _initialize_pipeline(self) -> None:
         """Initialize pipeline: create CSVs, initialize PyRosetta"""
 
+        # First, and before pr.init below hands Rosetta their paths. Both binaries are
+        # exec'd rather than linked, and a failed exec is not an error Rosetta reports:
+        # it discards every trajectory after designing and relaxing it, and the run ends
+        # with no designs and status 0. See check_helper_binaries.
+        SystemValidator.check_helper_binaries(self.settings.advanced)
+
         print(
             f"Running binder design for target {os.path.basename(self.settings.target.design_path)}"
         )

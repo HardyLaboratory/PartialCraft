@@ -73,12 +73,37 @@ Every run prints a provenance block naming the engine root, its git HEAD, whethe
 is dirty, and which file provides each function that shapes a design. Read it to confirm
 the mount took effect.
 
+## If no design survives scoring
+
+A run that designs trajectories, relaxes them and then reports nothing is usually this:
+`functions/DAlphaBall.gcc` cannot start. PyRosetta runs that binary as a subprocess for
+the buried-unsatisfied-hbond filter, and it does not notice when the run fails — it reads
+the empty output as `nan`, exits, and the trajectory is discarded after all the expensive
+work. The log shows:
+
+```
+DAlphaBall.gcc: error while loading shared libraries: libgfortran.so.5: ...
+WARNING!! DALPHABALL output nan at index 18446744073709551496
+```
+
+In a container the library is normally inside the conda environment while the loader path
+does not mention it. Add the directory:
+
+```bash
+export LD_LIBRARY_PATH=/opt/conda/envs/BindCraft/lib:$LD_LIBRARY_PATH
+```
+
+The run now checks both binaries at startup and refuses to begin if either cannot start,
+so this costs seconds rather than an allocation. Checking that the file exists is not
+enough — the usual case is a file that is present, executable and unable to load.
+
 ## The test suite
 
 ```bash
 python -m pytest tests/
 ```
 
-Three suites need PyRosetta and skip themselves without it, so a plain interpreter runs a
-subset. Continuous integration runs exactly the same command on a hosted runner; see
-`.github/workflows/tests.yml`.
+Ten suites need PyRosetta and skip themselves without it, so a plain interpreter runs a
+subset: 408 tests here against 632 in the container. Continuous integration runs the same
+command on a hosted runner; see `.github/workflows/tests.yml`. Run the suite inside the
+container before trusting a change to scoring.

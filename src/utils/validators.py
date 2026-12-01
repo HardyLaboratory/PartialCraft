@@ -1,12 +1,98 @@
 """Validation utilities for BindCraft"""
 
 import os
+import subprocess
 
 import numpy as np
+
+#: What the dynamic loader prints when it cannot start a binary. It writes these to
+#: stderr and exits 127 whatever the program itself would have done, so they are the
+#: only reliable signal that an exec failed for want of a library.
+_LOADER_ERRORS = (
+    "error while loading shared libraries",
+    "cannot open shared object file",
+)
 
 
 class SystemValidator:
     """Validates system requirements and settings"""
+
+    @staticmethod
+    def check_helper_binaries(advanced_settings) -> None:
+        """Refuse a run whose helper binaries cannot start.
+
+        PyRosetta execs two prebuilt binaries out of ``functions/`` rather than linking
+        them: ``DAlphaBall.gcc``, for the alpha-sphere surface areas the
+        ``BuriedUnsatHbonds`` filter in ``score_interface`` needs, and ``dssp``, for
+        secondary structure. Rosetta does not check whether the exec worked. It parses
+        the empty output, prints ``DALPHABALL output nan at index 18446744073709551496``
+        -- an unsigned underflow from reading nothing at all -- and calls
+        ``utility_exit``, which reaches Python as a ``RuntimeError`` carrying no message.
+
+        That lands in the broad handler in ``_process_trajectory``, so each trajectory is
+        thrown away *after* being designed and relaxed: no row reaches
+        trajectory_stats.csv, ProteinMPNN never runs, and the run exits 0 having produced
+        nothing. The consecutive-failure counter ends it after 20 trajectories, which on
+        a GPU queue is about an hour of an allocation spent on a fault visible in two
+        seconds.
+
+        Seen in the PartialCraft Apptainer image on 2026-12-01: ``libgfortran.so.5``
+        ships inside the conda environment, the container's ``LD_LIBRARY_PATH`` does not
+        include that directory, and the loader therefore cannot find a library that is
+        sitting in the image. Appending
+        ``/opt/conda/envs/BindCraft/lib`` to ``LD_LIBRARY_PATH`` fixes it.
+
+        Existence is not the test and neither is the executable bit: that file was
+        present, executable and unusable. The only question worth asking is whether the
+        thing starts, so this runs it.
+
+        Raises:
+            ValueError: naming the binary, the setting that points at it and what the
+                loader could not find.
+        """
+        for name, path, setting in (
+            ("DAlphaBall.gcc", advanced_settings.dalphaball_path, "dalphaball_path"),
+            ("dssp", advanced_settings.dssp_path, "dssp_path"),
+        ):
+            if not path:
+                continue
+
+            try:
+                # No arguments: both print usage and stop, which is all that needs to
+                # happen. stdin is closed so neither can wait on input, and a binary
+                # that times out has started, which is the only thing being tested.
+                result = subprocess.run(
+                    [path],
+                    capture_output=True,
+                    text=True,
+                    stdin=subprocess.DEVNULL,
+                    timeout=30,
+                    check=False,
+                )
+            except subprocess.TimeoutExpired:
+                continue
+            except OSError as exc:
+                raise ValueError(
+                    f"{name} cannot be run ({type(exc).__name__}: {exc}). PyRosetta "
+                    f"execs it during interface scoring, so every trajectory would be "
+                    f"designed, relaxed and then discarded. It is {path!r}, from the "
+                    f"{setting} setting."
+                ) from exc
+
+            output = (result.stderr or "") + (result.stdout or "")
+            if any(message in output for message in _LOADER_ERRORS):
+                raise ValueError(
+                    f"{name} is present but cannot start: {output.strip().splitlines()[0]}\n"
+                    f"  binary : {path} (from the {setting} setting)\n"
+                    f"PyRosetta execs it during interface scoring, and Rosetta does not "
+                    f"notice a failed exec -- it reads the empty output as nan and exits, "
+                    f"which discards every trajectory after it has been designed and "
+                    f"relaxed, writes no rows and still returns 0.\n"
+                    f"Inside a container the library is usually in the conda environment "
+                    f"and missing from the loader path; adding that directory to "
+                    f"LD_LIBRARY_PATH is the fix, for example "
+                    f"LD_LIBRARY_PATH=/opt/conda/envs/BindCraft/lib:$LD_LIBRARY_PATH."
+                )
 
     @staticmethod
     def check_jax_gpu() -> bool:
