@@ -91,6 +91,13 @@ def parse_arguments():
     )
 
     parser.add_argument(
+        '--no-pyrosetta',
+        action='store_true',
+        help='Run without PyRosetta: OpenMM relaxation and Biopython/FreeSASA '
+             'interface scoring. Overrides advanced.use_pyrosetta.'
+    )
+
+    parser.add_argument(
         '--version',
         action='version',
         version='BindCraft 2.0.0 (Refactored)'
@@ -224,6 +231,10 @@ def main():
         print(f"Error loading settings: {e}")
         sys.exit(1)
 
+    # The flag wins over advanced.use_pyrosetta and over BINDCRAFT_USE_PYROSETTA.
+    if args.no_pyrosetta:
+        settings.advanced.use_pyrosetta = False
+
     # Configure paths
     bindcraft_folder = os.path.dirname(os.path.realpath(__file__))
     settings.validate_and_configure_paths(bindcraft_folder)
@@ -250,6 +261,7 @@ def main():
     print(f"Algorithm: {settings.advanced.design_algorithm}")
     print(f"MPNN enabled: {settings.advanced.enable_mpnn}")
     print(f"Binding mode: {settings.target.design_mode}")
+    print(f"Scoring engine: {'PyRosetta' if settings.advanced.use_pyrosetta else 'PyRosetta-free'}")
     print("="*70)
     print()
 

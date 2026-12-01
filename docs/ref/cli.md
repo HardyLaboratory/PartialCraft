@@ -21,6 +21,12 @@ python bindcraft_refactored.py --settings <path> [--filters <path>] [--advanced 
 : Path to the advanced settings JSON. Defaults to
   `./settings_advanced/default_4stage_multimer.json`. [Reference](advanced-settings.md).
 
+`--no-pyrosetta`
+: Runs without PyRosetta: OpenMM relaxation and Biopython/FreeSASA interface scoring.
+  Overrides `use_pyrosetta` in the advanced settings. Eight interface columns become
+  placeholder constants, so runs from the two modes are not poolable.
+  [Reference](advanced-settings.md).
+
 `--version`
 : Prints the version and exits.
 
@@ -29,8 +35,8 @@ Run it with `python -u` so the per-trajectory output is not buffered.
 ## `bindcraft.py`
 
 BindCraft's original script, driven by `functions/` rather than `src/`. It takes the same
-three arguments. None of the design modes, loss terms or monitoring columns this fork adds
-are available on it.
+three arguments, and `--no-pyrosetta`. None of the design modes, loss terms or monitoring
+columns this fork adds are available on it.
 
 ## SLURM
 

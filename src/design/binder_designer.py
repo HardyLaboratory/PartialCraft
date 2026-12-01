@@ -9,13 +9,12 @@ from typing import Any
 
 import numpy as np
 import pandas as pd
-import pyrosetta as pr
 from Bio.PDB import PDBParser
 
 from src.config.settings import DESIGN_MODES, TrajectorySettings
 
 from ..analysis import SequenceAnalyzer, StructureAnalyzer
-from ..scoring import FilterEngine, RosettaScorer
+from ..scoring import FilterEngine, make_scorer
 from ..utils import DataFrameManager, FileManager, SystemValidator, phase_timer
 from .mpnn_optimizer import MPNNOptimizer
 from .prediction import PredictionEngine
@@ -62,7 +61,7 @@ class BinderDesigner:
             self.settings.advanced,
             self.paths
         )
-        self.scorer = RosettaScorer(self.settings.advanced)
+        self.scorer = make_scorer(self.settings.advanced)
         self.filter_engine = None  # Initialize after CSV creation
 
         # CSV paths
@@ -175,6 +174,44 @@ class BinderDesigner:
         print(f"Rosetta seeded with -run:jran {jran} (scoring is reproducible)")
         return f' -run:constant_seed -run:jran {jran}'
 
+    def _initialize_free_engine(self) -> None:
+        """Prepare the PyRosetta-free scoring engine.
+
+        openmm_relax reads the two environment variables to split ColabDesign's
+        concatenated chain A back into its biological chains, so OpenMM does not
+        invent peptide bonds across them.
+        """
+        print("Running in PyRosetta-free mode (OpenMM relax, Biopython/FreeSASA scoring).")
+        print(
+            "Binder_Energy_Score, dG, PackStat, dG/dSASA, n_InterfaceHbonds, "
+            "n_InterfaceUnsatHbonds and the two Hbond percentage columns are "
+            "placeholder constants in this mode, not measurements."
+        )
+
+        starting_pdb = self.settings.target.starting_pdb
+        if starting_pdb:
+            os.environ["BINDCRAFT_STARTING_PDB"] = os.path.abspath(
+                os.path.expanduser(starting_pdb)
+            )
+        os.environ["BINDCRAFT_TARGET_CHAINS"] = str(self.settings.target.chains or "A")
+
+        functions_dir = os.path.join(
+            os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
+            "functions",
+        )
+        for binary in ("dssp", "sc", "FASPR"):
+            path = os.path.join(functions_dir, binary)
+            if not os.path.isfile(path):
+                # A missing sc binary does not raise: ShapeComplementarity silently
+                # becomes the constant 0.70, which passes the default >=0.6 filter.
+                print(f"Warning: {path} not found; free mode will fall back for it.")
+                continue
+            if not os.access(path, os.X_OK):
+                try:
+                    os.chmod(path, os.stat(path).st_mode | 0o755)
+                except OSError as exc:
+                    print(f"Warning: could not make {binary} executable: {exc}")
+
     def run(self) -> None:
         """Run the complete BindCraft pipeline"""
         self._seed_run_rng()
@@ -201,22 +238,29 @@ class BinderDesigner:
         self.filter_engine = FilterEngine(self.settings.filters, self.failure_csv)
         self.filter_engine.validate_filter_labels(self.design_labels)
 
-        # Initialize PyRosetta
-        #
-        # Seeded when the run is. FastRelax and InterfaceAnalyzerMover's packstat are
-        # both stochastic, and Rosetta draws from its own global generator, which it
-        # otherwise seeds from the clock. That does not only add noise to the reported
-        # dG / sc / packstat / BUNS columns: the relaxed structure feeds
-        # score_interface, whose interface residues become ProteinMPNN's fix_pos when
-        # mpnn_fix_interface is set, so an unseeded Rosetta changes which residues
-        # MPNN is allowed to redesign. tools/nudge_term_reference.py already pins it
-        # this way for the reference measurements.
-        pr.init(
-            f'-ignore_unrecognized_res -ignore_zero_occupancy -mute all '
-            f'-holes:dalphaball {self.settings.advanced.dalphaball_path} '
-            f'-corrections::beta_nov16 true -relax:default_repeats 1'
-            f'{self._rosetta_seed_flags()}'
-        )
+        if self.settings.advanced.use_pyrosetta:
+            # Initialize PyRosetta
+            #
+            # Seeded when the run is. FastRelax and InterfaceAnalyzerMover's packstat are
+            # both stochastic, and Rosetta draws from its own global generator, which it
+            # otherwise seeds from the clock. That does not only add noise to the reported
+            # dG / sc / packstat / BUNS columns: the relaxed structure feeds
+            # score_interface, whose interface residues become ProteinMPNN's fix_pos when
+            # mpnn_fix_interface is set, so an unseeded Rosetta changes which residues
+            # MPNN is allowed to redesign. tools/nudge_term_reference.py already pins it
+            # this way for the reference measurements.
+            #
+            # Imported here rather than at module scope so the free engine can run in an
+            # image without PyRosetta.
+            import pyrosetta as pr
+            pr.init(
+                f'-ignore_unrecognized_res -ignore_zero_occupancy -mute all '
+                f'-holes:dalphaball {self.settings.advanced.dalphaball_path} '
+                f'-corrections::beta_nov16 true -relax:default_repeats 1'
+                f'{self._rosetta_seed_flags()}'
+            )
+        else:
+            self._initialize_free_engine()
 
         self.script_start_time = time.time()
 

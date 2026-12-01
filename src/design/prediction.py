@@ -6,7 +6,7 @@ import re
 from colabdesign import clear_mem, mk_afdesign_model
 from colabdesign.shared.utils import copy_dict
 
-from ..scoring.rosetta_scorer import RosettaScorer
+from ..scoring import make_scorer
 from .loss_functions import add_actifptm_metric
 
 
@@ -25,7 +25,7 @@ class PredictionEngine:
         self.design_paths = design_paths
         self.complex_model = None
         self.binder_model = None
-        self.scorer = RosettaScorer(advanced_settings)
+        self.scorer = make_scorer(advanced_settings)
         # Recycles the compiled models were built with. compile_models sets it per
         # trajectory; optimise_beta used to raise it by writing back onto the shared
         # AdvancedSettings, which left every later trajectory validating at the

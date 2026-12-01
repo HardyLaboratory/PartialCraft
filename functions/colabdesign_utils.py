@@ -306,7 +306,8 @@ def predict_binder_complex(prediction_model, binder_sequence, mpnn_design_name, 
         complex_pdb = os.path.join(design_paths["MPNN"], f"{mpnn_design_name}_model{model_num+1}.pdb")
         if pass_af2_filters:
             mpnn_relaxed = os.path.join(design_paths["MPNN/Relaxed"], f"{mpnn_design_name}_model{model_num+1}.pdb")
-            pr_relax(complex_pdb, mpnn_relaxed)
+            pr_relax(complex_pdb, mpnn_relaxed,
+                     use_pyrosetta=advanced_settings.get("use_pyrosetta", True))
         else:
             if os.path.exists(complex_pdb):
                 os.remove(complex_pdb)
@@ -332,7 +333,8 @@ def predict_binder_alone(prediction_model, binder_sequence, mpnn_design_name, le
             prediction_metrics = copy_dict(prediction_model.aux["log"]) # contains plddt, ptm, pae
 
             # align binder model to trajectory binder
-            align_pdbs(trajectory_pdb, binder_alone_pdb, binder_chain, "A")
+            align_pdbs(trajectory_pdb, binder_alone_pdb, binder_chain, "A",
+                       use_pyrosetta=advanced_settings.get("use_pyrosetta", True))
 
             # extract the statistics for the model
             stats = {
