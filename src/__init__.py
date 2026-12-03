@@ -6,10 +6,10 @@ Refactored class-based architecture for maintainability
 __version__ = "2.0.0"
 
 # Names are resolved on first attribute access rather than at import time. Importing
-# `src.design` or `src.scoring` pulls in PyRosetta, which is licensed and not on PyPI, so
-# importing them here made `from src.config import TargetSettings` fail on any machine
-# without it -- including the hosted test runner, where it kept the whole configuration
-# suite out of CI.
+# `src.design`, or `RosettaScorer` from `src.scoring`, pulls in PyRosetta, which is
+# licensed and not on PyPI, so importing them here made `from src.config import
+# TargetSettings` fail on any machine without it -- including the hosted test runner,
+# where it kept the whole configuration suite out of CI.
 _EXPORTS = {
     "SettingsManager": ".config",
     "DesignPaths": ".config",
@@ -22,6 +22,8 @@ _EXPORTS = {
     "SequenceAnalyzer": ".analysis",
     "StructureAnalyzer": ".analysis",
     "RosettaScorer": ".scoring",
+    "FreeScorer": ".scoring",
+    "make_scorer": ".scoring",
     "DataFrameManager": ".utils",
     "FileManager": ".utils",
 }

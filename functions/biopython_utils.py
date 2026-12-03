@@ -2,12 +2,20 @@
 ################ BioPython functions
 ####################################
 ### Import dependencies
+import math
 import numpy as np
 from collections import defaultdict
 from scipy.spatial import cKDTree
-from Bio.PDB import PDBParser, DSSP, Selection, Superimposer
+from Bio.PDB import PDBParser, DSSP, PDBIO, Selection, Superimposer
 from Bio.SeqUtils.ProtParam import ProteinAnalysis
 from Bio.PDB.Polypeptide import is_aa
+try:
+    from .logging_utils import vprint
+except ImportError:  # loaded by path without package context, as the parity tests do
+    import logging
+
+    def vprint(message):
+        logging.getLogger(__name__).debug(message)
 
 # analyze sequence composition of design
 def validate_design_sequence(sequence, num_clashes, advanced_settings):
@@ -230,3 +238,406 @@ def calculate_percentages(total, helix, sheet):
     loop_percentage = round(((total - helix - sheet) / total) * 100,2) if total > 0 else 0
 
     return helix_percentage, sheet_percentage, loop_percentage
+
+# ---------------------------------------------------------------------------
+# PyRosetta-free structure operations.
+# Vendored from github.com/cytokineking/FreeBindCraft at commit 7a202e2 (MIT).
+# ---------------------------------------------------------------------------
+def biopython_align_pdbs(reference_pdb, align_pdb, reference_chain_id, align_chain_id):
+    """
+    Aligns the align_pdb to the reference_pdb using Biopython and overwrites
+    the align_pdb file with the aligned structure.
+    
+    Args:
+        reference_pdb: Path to the reference PDB file
+        align_pdb: Path to the PDB file to be aligned
+        reference_chain_id: Chain ID of the reference structure to use for alignment
+        align_chain_id: Chain ID of the structure to be aligned
+    """
+    # Parse the PDB files
+    parser = PDBParser(QUIET=True)
+    reference_structure = parser.get_structure('reference', reference_pdb)
+    align_structure = parser.get_structure('align', align_pdb)
+    
+    # If the chain IDs contain commas, split them and only take the first value
+    reference_chain_id = reference_chain_id.split(',')[0]
+    align_chain_id = align_chain_id.split(',')[0]
+    
+    # Get the specified chains
+    reference_chain = reference_structure[0][reference_chain_id]
+    align_chain = align_structure[0][align_chain_id]
+    
+    # Extract CA atoms for alignment
+    reference_atoms = []
+    align_atoms = []
+    
+    for residue in reference_chain:
+        if is_aa(residue) and 'CA' in residue:
+            reference_atoms.append(residue['CA'])
+    
+    for residue in align_chain:
+        if is_aa(residue) and 'CA' in residue:
+            align_atoms.append(residue['CA'])
+
+    # Use min length to ensure comparable sets
+    min_length = min(len(reference_atoms), len(align_atoms))
+    reference_atoms = reference_atoms[:min_length]
+    align_atoms = align_atoms[:min_length]
+    
+    # Align structures
+    sup = Superimposer()
+    sup.set_atoms(reference_atoms, align_atoms)
+    
+    # Apply rotation/translation to all atoms in the structure
+    sup.apply(align_structure.get_atoms())
+    
+    # Save the aligned structure
+    io = PDBIO()
+    io.set_structure(align_structure)
+    io.save(align_pdb)
+    
+    # Clean the aligned PDB to maintain consistency
+    from .generic_utils import clean_pdb
+    clean_pdb(align_pdb)
+
+
+# PyRosetta-free implementation of unaligned_rmsd using Biopython
+def biopython_unaligned_rmsd(reference_pdb, align_pdb, reference_chain_id, align_chain_id):
+    """
+    Calculate RMSD between two PDB structures without aligning them first.
+    
+    Args:
+        reference_pdb: Path to the reference PDB file
+        align_pdb: Path to the PDB file to compare
+        reference_chain_id: Chain ID of the reference structure
+        align_chain_id: Chain ID of the structure to compare
+
+    Returns:
+        float: RMSD value
+    """
+    # Parse the PDB files
+    parser = PDBParser(QUIET=True)
+    reference_structure = parser.get_structure('reference', reference_pdb)
+    align_structure = parser.get_structure('align', align_pdb)
+    
+    # If the chain IDs contain commas, split them and only take the first value
+    reference_chain_id = reference_chain_id.split(',')[0]
+    align_chain_id = align_chain_id.split(',')[0]
+    
+    # Get the specified chains
+    reference_chain = reference_structure[0][reference_chain_id]
+    align_chain = align_structure[0][align_chain_id]
+    
+    # Extract CA atoms for RMSD calculation
+    reference_atoms = []
+    align_atoms = []
+    
+    for residue in reference_chain:
+        if is_aa(residue) and 'CA' in residue:
+            reference_atoms.append(residue['CA'])
+    
+    for residue in align_chain:
+        if is_aa(residue) and 'CA' in residue:
+            align_atoms.append(residue['CA'])
+
+    # Use min length to ensure comparable sets
+    min_length = min(len(reference_atoms), len(align_atoms))
+    reference_atoms = reference_atoms[:min_length]
+    align_atoms = align_atoms[:min_length]
+    
+    # Calculate RMSD without performing alignment
+    squared_sum = 0.0
+    for ref_atom, align_atom in zip(reference_atoms, align_atoms):
+        squared_sum += sum((ref_atom.coord - align_atom.coord)**2)
+    
+    rmsd = math.sqrt(squared_sum / len(reference_atoms))
+    
+    return round(rmsd, 2)
+
+def biopython_align_all_ca(reference_pdb_path: str, pdb_to_align_path: str):
+    """
+    Aligns the pdb_to_align_path to the reference_pdb_path using all C-alpha atoms
+    and overwrites the pdb_to_align_path file with the aligned structure.
+
+    Args:
+        reference_pdb_path: Path to the reference PDB file.
+        pdb_to_align_path: Path to the PDB file to be aligned. This file will be overwritten.
+    """
+    parser = PDBParser(QUIET=True)
+    try:
+        reference_structure = parser.get_structure('reference', reference_pdb_path)
+        structure_to_align = parser.get_structure('to_align', pdb_to_align_path)
+    except Exception as e:
+        print(f"Error parsing PDB files for alignment: {e}")
+        # Consider whether to raise or simply return if parsing fails
+        return
+
+    ref_atoms = []
+    align_atoms = []
+
+    # Collect CA atoms from all chains in reference structure
+    for model in reference_structure:
+        for chain in model:
+            for residue in chain:
+                if is_aa(residue, standard=True) and 'CA' in residue:
+                    ref_atoms.append(residue['CA'])
+    
+    # Collect CA atoms from all chains in structure to align
+    for model in structure_to_align:
+        for chain in model:
+            for residue in chain:
+                if is_aa(residue, standard=True) and 'CA' in residue:
+                    align_atoms.append(residue['CA'])
+
+    if not ref_atoms or not align_atoms:
+        print("Warning: No C-alpha atoms found for alignment in one or both structures. Skipping alignment.")
+        return
+
+    # Ensure an equal number of atoms are used for superimposition
+    min_len = min(len(ref_atoms), len(align_atoms))
+    if min_len == 0:
+        print("Warning: Zero common C-alpha atoms for alignment. Skipping alignment.")
+        return
+        
+    ref_atoms = ref_atoms[:min_len]
+    align_atoms = align_atoms[:min_len]
+
+    super_imposer = Superimposer()
+    super_imposer.set_atoms(ref_atoms, align_atoms)
+    
+    # Apply the rotation and translation to all atoms in the structure_to_align
+    super_imposer.apply(structure_to_align.get_atoms())
+
+    # Save the aligned structure, overwriting the original file
+    io = PDBIO()
+    io.set_structure(structure_to_align)
+    try:
+        io.save(pdb_to_align_path)
+        # print(f"Successfully aligned {pdb_to_align_path} to {reference_pdb_path} based on all CA atoms.")
+        # Clean the PDB after alignment
+        from .generic_utils import clean_pdb # Local import to avoid circular dependency issues at module load time
+        clean_pdb(pdb_to_align_path)
+    except Exception as e:
+        print(f"Error saving aligned PDB file {pdb_to_align_path}: {e}")
+
+
+# -------------------------------
+# Chain concat/de-concat helpers
+# -------------------------------
+def compute_target_chain_lengths(starting_pdb_path: str, chains: str):
+    """
+    Compute the number of standard amino acid residues in each of the original
+    target chains from the starting PDB, preserving input order.
+
+    Parameters
+    ----------
+    starting_pdb_path : str
+        Path to the original input PDB that contains true target chains
+        (e.g., "A,B" for a two-chain target).
+    chains : str
+        Comma-separated chain IDs string, e.g., "A,B" or "A,B,C".
+
+    Returns
+    -------
+    list[int]
+        List of per-chain residue counts for standard amino acids.
+    """
+    try:
+        chain_ids = [c.strip() for c in str(chains).split(',') if c and str(c).strip()]
+        if not chain_ids:
+            return []
+
+        parser = PDBParser(QUIET=True)
+        structure = parser.get_structure('start', starting_pdb_path)
+        model = structure[0]
+
+        lengths = []
+        for cid in chain_ids:
+            if cid not in model:
+                lengths.append(0)
+                continue
+            chain = model[cid]
+            count = 0
+            for residue in chain:
+                if is_aa(residue, standard=True):
+                    count += 1
+            lengths.append(int(count))
+        return lengths
+    except Exception:
+        return []
+
+
+def compute_target_segment_lengths(starting_pdb_path: str, chains: str):
+    """
+    Compute continuous segment lengths for each requested chain by splitting on
+    residue number gaps (resseq jumps > 1). Returns a flattened list of segment
+    lengths in the order of chains provided, with segments ordered as they
+    appear along each chain.
+
+    Parameters
+    ----------
+    starting_pdb_path : str
+        Path to the original input PDB that contains true target chains
+    chains : str
+        Comma-separated chain IDs string, e.g., "A,B" or "A,B,C".
+
+    Returns
+    -------
+    list[int]
+        Flattened list of segment lengths across all requested chains.
+    """
+    try:
+        chain_ids = [c.strip() for c in str(chains).split(',') if c and str(c).strip()]
+        if not chain_ids:
+            return []
+
+        parser = PDBParser(QUIET=True)
+        structure = parser.get_structure('start', starting_pdb_path)
+        model = structure[0]
+
+        all_segment_lengths = []
+        for cid in chain_ids:
+            if cid not in model:
+                continue
+            chain = model[cid]
+            seg_len = 0
+            last_resseq = None
+            for residue in chain:
+                if not is_aa(residue, standard=True):
+                    continue
+                # residue.id is (hetfield, resseq, icode)
+                resseq = residue.id[1]
+                if last_resseq is None:
+                    seg_len = 1
+                else:
+                    # Start a new segment if there is a numbering gap
+                    if isinstance(resseq, int) and isinstance(last_resseq, int) and (resseq - last_resseq) > 1:
+                        if seg_len > 0:
+                            all_segment_lengths.append(int(seg_len))
+                        seg_len = 1
+                    else:
+                        seg_len += 1
+                last_resseq = resseq
+            if seg_len > 0:
+                all_segment_lengths.append(int(seg_len))
+
+        return all_segment_lengths
+    except Exception:
+        return []
+
+
+def split_chain_into_subchains(pdb_in_path: str,
+                               source_chain_id: str,
+                               subchain_lengths,
+                               new_chain_ids,
+                               output_path: str = None):
+    """
+    Reassign chain IDs within a single source chain into multiple subchains
+    according to provided subchain lengths, writing a new PDB.
+
+    Counting is performed over unique residue identifiers as they appear in
+    the file (resseq, icode) for ATOM records belonging to source_chain_id.
+
+    Parameters
+    ----------
+    pdb_in_path : str
+        Input PDB path containing the concatenated target as source_chain_id.
+    source_chain_id : str
+        Chain ID to split (e.g., 'A').
+    subchain_lengths : iterable[int]
+        Residue counts per subchain in order, e.g., [l1, l2, l3].
+    new_chain_ids : iterable[str]
+        New chain IDs of equal length to subchain_lengths, e.g., ['C','D','E'].
+    output_path : str, optional
+        If provided, write to this path; otherwise, overwrite input in-place.
+    """
+    try:
+        lengths = [int(x) for x in subchain_lengths if int(x) > 0]
+        chain_names = [str(x) for x in new_chain_ids]
+        if not lengths or len(lengths) != len(chain_names):
+            vprint(f"[BioPDB] split_chain_into_subchains: invalid lengths/ids (len(lengths)={len(lengths)}, len(ids)={len(chain_names)})")
+            return
+
+        with open(pdb_in_path, 'r') as fin:
+            lines = fin.readlines()
+
+        out_lines = []
+        residue_counter = 0
+        current_res_id = None  # (resseq, icode)
+        # Precompute cumulative boundaries
+        cum_bounds = []
+        running = 0
+        for l in lengths:
+            running += l
+            cum_bounds.append(running)
+
+        def subchain_index_for(count):
+            for idx, bound in enumerate(cum_bounds):
+                if count <= bound:
+                    return idx
+            return len(cum_bounds) - 1
+
+        for ln in lines:
+            if ln.startswith(('ATOM', 'HETATM')) and len(ln) >= 26:
+                ch = ln[21:22]
+                if ch == source_chain_id:
+                    # Parse residue id
+                    try:
+                        resseq = int(ln[22:26])
+                    except Exception:
+                        resseq = None
+                    icode = ln[26:27]
+                    resid = (resseq, icode)
+                    if resid != current_res_id:
+                        residue_counter += 1
+                        current_res_id = resid
+                    idx = subchain_index_for(residue_counter)
+                    new_ch = chain_names[idx] if 0 <= idx < len(chain_names) else chain_names[-1]
+                    ln = ln[:21] + new_ch[:1] + ln[22:]
+            out_lines.append(ln)
+
+        out_path = output_path if output_path else pdb_in_path
+        with open(out_path, 'w') as fout:
+            fout.writelines(out_lines)
+    except Exception as e:
+        vprint(f"[BioPDB] split_chain_into_subchains failed: {e}")
+        return
+
+
+def merge_chains_into_single(pdb_in_path: str,
+                             source_chain_ids,
+                             dest_chain_id: str = 'A',
+                             output_path: str = None):
+    """
+    Reassign a set of chain IDs back into a single destination chain ID,
+    writing the result to output_path or overwriting in-place.
+
+    Parameters
+    ----------
+    pdb_in_path : str
+        Input PDB path.
+    source_chain_ids : iterable[str]
+        Chain IDs to merge (e.g., ['C','D','E']).
+    dest_chain_id : str
+        Destination chain ID (e.g., 'A').
+    output_path : str, optional
+        If provided, write to this path; otherwise overwrite input.
+    """
+    try:
+        src_set = set(str(x) for x in source_chain_ids if str(x))
+        if not src_set:
+            return
+        with open(pdb_in_path, 'r') as fin:
+            lines = fin.readlines()
+        out_lines = []
+        for ln in lines:
+            if ln.startswith(('ATOM', 'HETATM')) and len(ln) >= 22:
+                ch = ln[21:22]
+                if ch in src_set:
+                    ln = ln[:21] + dest_chain_id[:1] + ln[22:]
+            out_lines.append(ln)
+        out_path = output_path if output_path else pdb_in_path
+        with open(out_path, 'w') as fout:
+            fout.writelines(out_lines)
+    except Exception:
+        return

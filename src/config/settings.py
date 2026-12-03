@@ -798,6 +798,12 @@ class AdvancedSettings:
     # difficulty by more than the thing under test. Not bc_fixed_seed, which pins
     # every trajectory of a run to one seed and makes them identical.
     run_seed: int | None = None
+    # use_pyrosetta: false swaps RosettaScorer for FreeScorer, so relax runs under
+    # OpenMM and interface scoring under Biopython/FreeSASA/sc-rs. Eight of the
+    # fourteen interface quantities are then placeholder constants rather than
+    # measurements, and the relaxed structure differs, so the two modes' CSVs are
+    # not poolable. BINDCRAFT_USE_PYROSETTA=0 and --no-pyrosetta both force it off.
+    use_pyrosetta: bool = True
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> 'AdvancedSettings':
@@ -855,6 +861,14 @@ class AdvancedSettings:
                 advanced_settings["omit_AAs"] = None
             elif isinstance(advanced_settings["omit_AAs"], str):
                 advanced_settings["omit_AAs"] = advanced_settings["omit_AAs"].strip()
+
+        # BINDCRAFT_USE_PYROSETTA, when set, wins over the settings file. It is how a
+        # PyRosetta-free container forces free mode without editing every settings JSON.
+        env_use_pyrosetta = os.environ.get("BINDCRAFT_USE_PYROSETTA")
+        if env_use_pyrosetta is not None and env_use_pyrosetta != "":
+            advanced_settings["use_pyrosetta"] = (
+                env_use_pyrosetta.lower() not in ("0", "false", "no")
+            )
 
         # Validate the enums up front. These are consumed deep inside a
         # jitted callback, where a typo surfaces as a confusing trace-time
