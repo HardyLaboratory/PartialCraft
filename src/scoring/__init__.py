@@ -4,20 +4,16 @@
 than at import time: importing the former pulls in PyRosetta, so an eager import
 here would make `from src.scoring import make_scorer` fail in a PyRosetta-free
 image, and importing the latter needs openmm, which the PyRosetta image lacks.
-
-`InterfaceScorer` is a compatibility alias for `RosettaScorer`, which older code
-imported under that name.
 """
 
 from .filters import FilterEngine
 
 _LAZY = {
     "RosettaScorer": (".rosetta_scorer", "RosettaScorer"),
-    "InterfaceScorer": (".rosetta_scorer", "RosettaScorer"),
     "FreeScorer": (".free_scorer", "FreeScorer"),
 }
 
-__all__ = ["FilterEngine", "FreeScorer", "InterfaceScorer", "RosettaScorer", "make_scorer"]
+__all__ = ["FilterEngine", "FreeScorer", "RosettaScorer", "make_scorer"]
 
 
 def make_scorer(advanced_settings=None):

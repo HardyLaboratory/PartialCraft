@@ -17,7 +17,7 @@ drift apart unnoticed.
 src/
 ├── config/
 │   ├── settings.py         SettingsManager, TargetSettings, AdvancedSettings,
-│   │                       FilterSettings, TrajectorySettings, PartialDesignSettings
+│   │                       FilterSettings, TrajectorySettings
 │   └── paths.py            DesignPaths
 ├── design/
 │   ├── binder_designer.py      BinderDesigner, the design loop

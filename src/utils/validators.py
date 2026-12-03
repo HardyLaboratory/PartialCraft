@@ -1,13 +1,112 @@
 """Validation utilities for BindCraft"""
 
 import os
+import subprocess
 
-import jax
 import numpy as np
+
+#: What the dynamic loader prints when it cannot start a binary. It writes these to
+#: stderr and exits 127 whatever the program itself would have done, so they are the
+#: only reliable signal that an exec failed for want of a library.
+_LOADER_ERRORS = (
+    "error while loading shared libraries",
+    "cannot open shared object file",
+)
 
 
 class SystemValidator:
     """Validates system requirements and settings"""
+
+    @staticmethod
+    def check_helper_binaries(advanced_settings) -> None:
+        """Refuse a run whose helper binaries cannot start.
+
+        PyRosetta execs two prebuilt binaries out of ``functions/`` rather than linking
+        them: ``DAlphaBall.gcc``, for the alpha-sphere surface areas the
+        ``BuriedUnsatHbonds`` filter in ``score_interface`` needs, and ``dssp``, for
+        secondary structure. Rosetta does not check whether the exec worked. It parses
+        the empty output, prints ``DALPHABALL output nan at index 18446744073709551496``
+        -- an unsigned underflow from reading nothing at all -- and calls
+        ``utility_exit``, which reaches Python as a ``RuntimeError`` carrying no message.
+
+        That lands in the broad handler in ``_process_trajectory``, so each trajectory is
+        thrown away *after* being designed and relaxed: no row reaches
+        trajectory_stats.csv, ProteinMPNN never runs, and the run exits 0 having produced
+        nothing. The consecutive-failure counter ends it after 20 trajectories, which on
+        a GPU queue is about an hour of an allocation spent on a fault visible in two
+        seconds.
+
+        Seen in the PartialCraft Apptainer image on 2026-12-01: ``libgfortran.so.5``
+        ships inside the conda environment, the container's ``LD_LIBRARY_PATH`` does not
+        include that directory, and the loader therefore cannot find a library that is
+        sitting in the image. Appending
+        ``/opt/conda/envs/BindCraft/lib`` to ``LD_LIBRARY_PATH`` fixes it.
+
+        Existence is not the test and neither is the executable bit: that file was
+        present, executable and unusable. The only question worth asking is whether the
+        thing starts, so this runs it.
+
+        Raises:
+            ValueError: naming the binary, the setting that points at it and what the
+                loader could not find.
+        """
+        # Which binaries get exec'd depends on the scoring engine. PyRosetta mode execs
+        # DAlphaBall.gcc and dssp. Free mode never calls packstat, so DAlphaBall is
+        # unused, but it execs sc and FASPR, and a missing sc is worse than a crash: the
+        # substitute returns the constant 0.70, above the default ShapeComplementarity
+        # threshold, so every design passes a filter nothing measured.
+        checks = [("dssp", advanced_settings.dssp_path, "dssp_path")]
+        if getattr(advanced_settings, "use_pyrosetta", True):
+            checks.insert(0, ("DAlphaBall.gcc", advanced_settings.dalphaball_path,
+                              "dalphaball_path"))
+        else:
+            functions_dir = os.path.dirname(advanced_settings.dssp_path or "") or \
+                os.path.join(os.path.dirname(os.path.dirname(
+                    os.path.dirname(os.path.abspath(__file__)))), "functions")
+            for binary in ("sc", "FASPR"):
+                checks.append((binary, os.path.join(functions_dir, binary),
+                               "the PyRosetta-free scoring binaries"))
+
+        for name, path, setting in checks:
+            if not path:
+                continue
+
+            try:
+                # No arguments: both print usage and stop, which is all that needs to
+                # happen. stdin is closed so neither can wait on input, and a binary
+                # that times out has started, which is the only thing being tested.
+                result = subprocess.run(
+                    [path],
+                    capture_output=True,
+                    text=True,
+                    stdin=subprocess.DEVNULL,
+                    timeout=30,
+                    check=False,
+                )
+            except subprocess.TimeoutExpired:
+                continue
+            except OSError as exc:
+                raise ValueError(
+                    f"{name} cannot be run ({type(exc).__name__}: {exc}). PyRosetta "
+                    f"execs it during interface scoring, so every trajectory would be "
+                    f"designed, relaxed and then discarded. It is {path!r}, from the "
+                    f"{setting} setting."
+                ) from exc
+
+            output = (result.stderr or "") + (result.stdout or "")
+            if any(message in output for message in _LOADER_ERRORS):
+                raise ValueError(
+                    f"{name} is present but cannot start: {output.strip().splitlines()[0]}\n"
+                    f"  binary : {path} (from the {setting} setting)\n"
+                    f"PyRosetta execs it during interface scoring, and Rosetta does not "
+                    f"notice a failed exec -- it reads the empty output as nan and exits, "
+                    f"which discards every trajectory after it has been designed and "
+                    f"relaxed, writes no rows and still returns 0.\n"
+                    f"Inside a container the library is usually in the conda environment "
+                    f"and missing from the loader path; adding that directory to "
+                    f"LD_LIBRARY_PATH is the fix, for example "
+                    f"LD_LIBRARY_PATH=/opt/conda/envs/BindCraft/lib:$LD_LIBRARY_PATH."
+                )
 
     @staticmethod
     def check_jax_gpu() -> bool:
@@ -17,6 +116,14 @@ class SystemValidator:
         Returns:
             True if GPU available, False otherwise
         """
+        # Imported here, not at module scope. src/utils/__init__ imports this module, so a
+        # top-level import put jax in the way of every other util: DataFrameManager, the
+        # ranking and the phase timer all became unimportable without it, which is why four
+        # test suites could only be collected on a machine with jax installed -- and why one
+        # of them passed in CI solely because an unrelated suite had left a stub module
+        # named "jax" in sys.modules. Only this method needs the real thing.
+        import jax
+
         devices = jax.devices()
         has_gpu = any(device.platform == 'gpu' for device in devices)
 
@@ -89,11 +196,49 @@ class SystemValidator:
         target_settings,
         design_labels: list
     ) -> bool:
-        """
-        Check if required number of accepted designs reached and perform ranking
+        """Whether the run has enough accepted designs, ranking them if it has.
+
+        The ranking itself is :meth:`rank_designs`, which ``_finalize_pipeline`` also
+        calls, so a run that stops for any other reason still produces one.
 
         Returns:
             True if target reached, False otherwise
+        """
+        accepted_binders = [
+            f for f in os.listdir(design_paths["Accepted"])
+            if f.endswith('.pdb') and not f.startswith('.')
+        ]
+
+        if len(accepted_binders) >= target_settings.number_of_final_designs:
+            print(f"Target number {len(accepted_binders)} of designs reached! Reranking...")
+            SystemValidator.rank_designs(
+                design_paths, mpnn_csv, final_labels, final_csv,
+                advanced_settings, design_labels)
+            return True
+
+        return False
+
+    @staticmethod
+    def rank_designs(
+        design_paths,
+        mpnn_csv: str,
+        final_labels: list,
+        final_csv: str,
+        advanced_settings,
+        design_labels: list
+    ) -> None:
+        """Rank every accepted design into Accepted/Ranked and rewrite ``final_csv``.
+
+        Split out of :meth:`check_accepted_designs` so that it is reachable on every exit
+        from the design loop. It used to run only when the accepted count reached
+        ``number_of_final_designs``, so a run that stopped for any other reason --
+        ``max_trajectories``, the acceptance-rate monitor, or simply finishing its loop --
+        left ``Accepted/Ranked`` empty and every ``Rank`` cell blank, while the closing
+        banner still told the user to read both. ``_finalize_pipeline`` calls this too.
+
+        Idempotent: it clears ``Accepted/Ranked`` and rebuilds it from one snapshot taken
+        under the lock, so a second call after the target was already reached costs a
+        relist and produces the same ranking.
         """
         import contextlib
         import shutil
@@ -102,88 +247,86 @@ class SystemValidator:
 
         from .dataframe_manager import _exclusive, _write_atomic
 
-        accepted_binders = [
-            f for f in os.listdir(design_paths["Accepted"])
-            if f.endswith('.pdb') and not f.startswith('.')
-        ]
 
-        if len(accepted_binders) >= target_settings.number_of_final_designs:
-            print(f"Target number {len(accepted_binders)} of designs reached! Reranking...")
+        # Every job in the batch reaches this on the same loop iteration once the
+        # shared Accepted/ folder crosses the threshold, and _run_design_loop
+        # catches nothing from here. Unserialised, three things went wrong: two
+        # jobs both listed Accepted/Ranked and the second's os.remove raised
+        # FileNotFoundError, failing a job that had run correctly for hours; two
+        # jobs wrote the same {rank}_{name}.pdb at once; and final_df.to_csv
+        # replaced the whole of final_design_stats.csv with no lock, discarding
+        # every row insert_data had appended since this job's read.
+        with _exclusive(final_csv):
+            # Re-list under the lock so the ranking works from one snapshot.
+            # Sorted because the loop below breaks on the first filename matching
+            # a row, so with several {design}_model{N}.pdb for one design,
+            # directory order would decide which model is delivered as
+            # {rank}_{name}.pdb.
+            accepted_binders = sorted(
+                f for f in os.listdir(design_paths["Accepted"])
+                if f.endswith('.pdb') and not f.startswith('.')
+            )
 
-            # Every job in the batch reaches this on the same loop iteration once the
-            # shared Accepted/ folder crosses the threshold, and _run_design_loop
-            # catches nothing from here. Unserialised, three things went wrong: two
-            # jobs both listed Accepted/Ranked and the second's os.remove raised
-            # FileNotFoundError, failing a job that had run correctly for hours; two
-            # jobs wrote the same {rank}_{name}.pdb at once; and final_df.to_csv
-            # replaced the whole of final_design_stats.csv with no lock, discarding
-            # every row insert_data had appended since this job's read.
-            with _exclusive(final_csv):
-                # Re-list under the lock so the ranking works from one snapshot.
-                # Sorted because the loop below breaks on the first filename matching
-                # a row, so with several {design}_model{N}.pdb for one design,
-                # directory order would decide which model is delivered as
-                # {rank}_{name}.pdb.
-                accepted_binders = sorted(
-                    f for f in os.listdir(design_paths["Accepted"])
-                    if f.endswith('.pdb') and not f.startswith('.')
-                )
+            # Clear Ranked folder. Another job may have cleared it first.
+            for f in os.listdir(design_paths["Accepted/Ranked"]):
+                with contextlib.suppress(FileNotFoundError):
+                    os.remove(os.path.join(design_paths["Accepted/Ranked"], f))
 
-                # Clear Ranked folder. Another job may have cleared it first.
-                for f in os.listdir(design_paths["Accepted/Ranked"]):
-                    with contextlib.suppress(FileNotFoundError):
-                        os.remove(os.path.join(design_paths["Accepted/Ranked"], f))
-
-                # Load and sort designs. mergesort because pandas' default quicksort
-                # is unstable and Average_i_pTM is rounded to 2 dp, so ties are
-                # common and their rank order would otherwise vary between runs over
-                # identical data.
+            # Load and sort designs. mergesort because pandas' default quicksort
+            # is unstable and Average_i_pTM is rounded to 2 dp, so ties are
+            # common and their rank order would otherwise vary between runs over
+            # identical data.
+            # Under mpnn_csv's OWN lock: the enclosing block holds final_csv's, which
+            # excludes nothing here, and insert_data appends this file through a
+            # buffered handle, so a reader can land mid-row and get either a
+            # ParserError or a row with NaN-padded trailing fields.
+            with _exclusive(mpnn_csv):
                 design_df = pd.read_csv(mpnn_csv)
-                design_df = design_df.sort_values(
-                    'Average_i_pTM', ascending=False, kind='mergesort')
+            design_df = design_df.sort_values(
+                'Average_i_pTM', ascending=False, kind='mergesort')
 
-                # Create final dataframe
-                final_df = pd.DataFrame(columns=final_labels)
+            # Collected and built once at the end. Concatenating a one-row frame per
+            # design copied the whole table each time, and pandas now warns that the
+            # dtypes of such a concat against an empty frame are about to change.
+            rows = []
+            rank = 1
+            for _, row in design_df.iterrows():
+                for binder in accepted_binders:
+                    binder_name, model = binder.rsplit('_model', 1)
+                    if binder_name == row['Design']:
+                        row_data = {
+                            'Rank': rank,
+                            **{label: row[label] for label in design_labels},
+                        }
+                        rows.append(row_data)
 
-                # Rank designs
-                rank = 1
-                for _, row in design_df.iterrows():
-                    for binder in accepted_binders:
-                        binder_name, model = binder.rsplit('_model', 1)
-                        if binder_name == row['Design']:
-                            row_data = {
-                                'Rank': rank,
-                                **{label: row[label] for label in design_labels},
-                            }
-                            final_df = pd.concat(
-                                [final_df, pd.DataFrame([row_data])], ignore_index=True
-                            )
+                        old_path = os.path.join(design_paths["Accepted"], binder)
+                        new_path = os.path.join(
+                            design_paths["Accepted/Ranked"],
+                            f"{rank}_{binder_name}_model{model.rsplit('.', 1)[0]}.pdb"
+                        )
+                        shutil.copyfile(old_path, new_path)
 
-                            old_path = os.path.join(design_paths["Accepted"], binder)
-                            new_path = os.path.join(
-                                design_paths["Accepted/Ranked"],
-                                f"{rank}_{binder_name}_model{model.rsplit('.', 1)[0]}.pdb"
-                            )
-                            shutil.copyfile(old_path, new_path)
+                        rank += 1
+                        break
 
-                            rank += 1
-                            break
+            final_df = pd.DataFrame(rows, columns=final_labels)
 
-                # Renamed over the target rather than truncated in place, so a
-                # walltime kill here cannot leave the file the user is told to read
-                # zero bytes or half written.
-                _write_atomic(final_df, final_csv)
+            # Renamed over the target rather than truncated in place, so a
+            # walltime kill here cannot leave the file the user is told to read
+            # zero bytes or half written.
+            _write_atomic(final_df, final_csv)
 
-            # Zip folders if requested
+            # Inside the lock. zip_and_empty_folder removes each file once it is in
+            # the archive, and ZipFile rewrites the central directory on close, so
+            # two jobs zipping at once produce an archive listing only one job's
+            # files while the other job's files are already deleted -- unrecoverable.
             from .file_manager import FileManager
             if advanced_settings.zip_animations:
-                FileManager.zip_and_empty_folder(design_paths["Trajectory/Animation"], '.html')
+                FileManager.zip_and_empty_folder(
+                    design_paths["Trajectory/Animation"], '.html')
             if advanced_settings.zip_plots:
                 FileManager.zip_and_empty_folder(design_paths["Trajectory/Plots"], '.png')
-
-            return True
-
-        return False
 
     @staticmethod
     def load_helicity(advanced_settings, rng=None) -> float:

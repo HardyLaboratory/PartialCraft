@@ -1,10 +1,13 @@
 """A filter must name a column the design table actually has.
 
-``FilterEngine.check_filters`` reads each value with ``mpnn_dict.get(label)`` and skips on
-``None``. That is right for a column a given design has no value for, and it also means a
-key matching no column at all never fires: a typo in a filters file, or a column renamed
-in the code, silently accepts every design against that threshold.
+``FilterEngine.check_filters`` reads each value with ``mpnn_dict.get(label)``, so a key
+matching no column at all never fires: a typo in a filters file, or a column renamed in
+the code, would silently accept every design against that threshold.
 ``validate_filter_labels`` is called once before the design loop and rejects those keys.
+
+A key that names a real column whose value is missing is the other half of the same
+problem, and the tests at the end of this file pin it: an unmeasured metric fails its
+threshold instead of skipping it.
 
 ``src/scoring/filters.py`` is loaded by file path. Its package __init__ imports PyRosetta,
 which the hosted test runner does not have.
@@ -69,7 +72,7 @@ def test_unknown_label_raises_and_names_itself():
 
 
 def test_every_shipped_filter_file_validates():
-    """The five shipped filter sets name only real columns."""
+    """Every shipped filter set names only real columns."""
     import json
 
     dfm_spec = importlib.util.spec_from_file_location(
@@ -84,3 +87,44 @@ def test_every_shipped_filter_file_validates():
     assert files, "no filter files found"
     for path in files:
         _engine(json.loads(path.read_text())).validate_filter_labels(design_labels)
+
+
+# A threshold with no value behind it: the metric failed to compute for every model, so
+# `calculate_averages` returns None (tests/test_silent_failure_guards.py pins that), and
+# the per-model entries are None too. Skipping the comparison would deliver a design on a
+# check that never ran, which is the one outcome a filter must never produce.
+UNMEASURED = [None, float("nan")]
+
+
+@pytest.mark.parametrize("value", UNMEASURED)
+def test_an_unmeasured_metric_fails_its_threshold(value):
+    engine = _engine({"Average_i_pAE": {"threshold": 10.0, "higher": False}})
+    assert engine.check_filters([value], ["Average_i_pAE"]) == ["Average_i_pAE"]
+
+
+@pytest.mark.parametrize("value", UNMEASURED)
+def test_an_unmeasured_metric_fails_a_higher_is_better_threshold(value):
+    """NaN satisfies `<` and `>` alike, so the direction must not decide the outcome."""
+    engine = _engine({"Average_pLDDT": {"threshold": 80.0, "higher": True}})
+    assert engine.check_filters([value], ["Average_pLDDT"]) == ["Average_pLDDT"]
+
+
+def test_a_design_with_no_measured_metrics_at_all_is_rejected():
+    engine = _engine({
+        "Average_i_pAE": {"threshold": 10.0, "higher": False},
+        "Average_pLDDT": {"threshold": 80.0, "higher": True},
+    })
+    result = engine.check_filters([None, None], ["Average_i_pAE", "Average_pLDDT"])
+    assert sorted(result) == ["Average_i_pAE", "Average_pLDDT"]
+
+
+def test_a_threshold_of_none_still_means_no_opinion():
+    """A filter file may carry a key with no threshold; that one is genuinely skipped."""
+    engine = _engine({"Average_pLDDT": {"threshold": None, "higher": True}})
+    assert engine.check_filters([None], ["Average_pLDDT"]) is True
+
+
+def test_measured_values_are_unaffected():
+    engine = _engine({"Average_i_pAE": {"threshold": 10.0, "higher": False}})
+    assert engine.check_filters([9.0], ["Average_i_pAE"]) is True
+    assert engine.check_filters([11.0], ["Average_i_pAE"]) == ["Average_i_pAE"]

@@ -296,15 +296,8 @@ class TestDesignPaths:
         assert paths["Trajectory/Relaxed"] == str(tmp_path / "Trajectory" / "Relaxed")
 
     def test_property_access(self, tmp_path):
+        """Only `accepted` remains; every other site indexes by the full key, including
+        the nested ones a property cannot express."""
         paths = DesignPaths(str(tmp_path))
 
         assert paths.accepted == str(tmp_path / "Accepted")
-        assert paths.trajectory == str(tmp_path / "Trajectory")
-        assert paths.mpnn == str(tmp_path / "MPNN")
-        assert paths.rejected == str(tmp_path / "Rejected")
-
-    def test_get_with_default(self, tmp_path):
-        paths = DesignPaths(str(tmp_path))
-
-        assert paths.get("Accepted") == str(tmp_path / "Accepted")
-        assert paths.get("NonExistent", "/default") == "/default"

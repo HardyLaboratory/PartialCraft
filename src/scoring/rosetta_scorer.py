@@ -1,5 +1,6 @@
 """PyRosetta-based scoring and structure analysis"""
 
+import contextlib
 import os
 
 import pyrosetta as pr
@@ -100,8 +101,11 @@ class RosettaScorer:
         # Calculate interface hydrophobicity
         hydrophobic_aa = set('ACFILMPVWY')
         hydrophobic_count = sum(interface_AA[aa] for aa in hydrophobic_aa)
+        # None, not 0: no interface residue means the fraction was not measured, and 0
+        # is the best possible value for a lower-is-better metric. check_filters fails a
+        # threshold whose value is None rather than skipping it.
         interface_hydrophobicity = (
-            (hydrophobic_count / interface_nres * 100) if interface_nres != 0 else 0
+            (hydrophobic_count / interface_nres * 100) if interface_nres != 0 else None
         )
 
         # Get interface statistics
@@ -141,7 +145,10 @@ class RosettaScorer:
         bsasa.set_residue_selector(chain_design)
         binder_sasa = bsasa.calculate(pose)
 
-        interface_binder_fraction = (interface_dSASA / binder_sasa * 100) if binder_sasa > 0 else 0
+        # None rather than 0, for the reason given at interface_hydrophobicity above.
+        interface_binder_fraction = (
+            (interface_dSASA / binder_sasa * 100) if binder_sasa > 0 else None
+        )
 
         # Calculate surface hydrophobicity
         binder_pose = {
@@ -163,7 +170,12 @@ class RosettaScorer:
                     exp_apol_count += 1
                 total_count += 1
 
-        surface_hydrophobicity = exp_apol_count / total_count if total_count > 0 else 0
+        # None rather than 0: when the layer selector classifies no surface residue the
+        # ratio is undefined, and 0 is the best achievable score. Two of the filter sets
+        # fitted on wet-lab outcomes gate Average_Surface_Hydrophobicity lower-is-better
+        # (0.238 in precision_first, 0.292 in polar_interface), so a 0 here would have
+        # passed both on a pose that was never measured.
+        surface_hydrophobicity = exp_apol_count / total_count if total_count > 0 else None
 
         # Compile interface scores
         interface_scores = {
@@ -253,9 +265,23 @@ class RosettaScorer:
                 for atom_id in range(1, pose.residue(resid).natoms() + 1):
                     pose.pdb_info().bfactor(resid, atom_id, bfactor)
 
-        # Save relaxed structure
-        pose.dump_pdb(relaxed_pdb_path)
-        FileManager.clean_pdb(relaxed_pdb_path)
+        # Written to a neighbour and renamed over the target, so the file at
+        # relaxed_pdb_path is either absent or complete. Dumping straight onto the target
+        # left a third state: a walltime kill part-way through the write produced a PDB
+        # holding only some of its atoms, which _holds_a_structure accepts -- so the relax
+        # was skipped for good on the retry and score_interface then reported confident
+        # interface numbers for a truncated complex. clean_pdb renames too, but only after
+        # dump_pdb has already overwritten the real path. The pid keeps two jobs sharing a
+        # design_path off each other's staging file.
+        staging = f"{relaxed_pdb_path}.{os.getpid()}.tmp"
+        try:
+            pose.dump_pdb(staging)
+            FileManager.clean_pdb(staging)
+            os.replace(staging, relaxed_pdb_path)
+        except BaseException:
+            with contextlib.suppress(OSError):
+                os.remove(staging)
+            raise
 
     def align_structures(
         self,

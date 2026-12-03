@@ -61,8 +61,9 @@ trajectory, round-robin. See [seed sequences](../seed_sequences.md).
   ColabDesign package's. `src/custom_design/colabdesign` is a *partial* copy: it holds
   only the files this repository patches and inherits the rest through the model class's
   MRO, so which code is running is not visible from the tree on disk.
-- The trajectory table gains `iptm_score`, `ipsae_score`, `actifptm_score`, `esm_pll`, the
-  hydrophobicity columns, the anti-hotspot columns and the steric monitors.
+- The trajectory table gains `iptm_score`, `ipsae_score`, `actifptm_score`, the
+  anti-hotspot columns, the steric monitors and `pLDDT_tier`. `esm_pll` and the
+  hydrophobicity columns were here too; they went with the structural loss terms.
 - The binder length carried downstream is the one that was built, not the one sampled
   before the trajectory ran. Partial hallucination grows the binder, and building the
   validation model at the sampled length raised `Incompatible shapes` after the

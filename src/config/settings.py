@@ -32,33 +32,6 @@ def realised_iterations(logits_iterations, soft_iterations, temporary_iterations
             + greedy_iterations)
 
 
-@dataclass
-class PartialDesignSettings:
-    """Settings describing which regions of an existing binder to redesign.
-
-    Used by the partial-hallucination design mode to mark the loop/variable
-    regions that should be re-hallucinated while the remaining positions are
-    held fixed.
-
-    Attributes:
-        loops: Loop/variable regions to redesign.
-        order: Chain/segment order describing how the regions are assembled.
-        binder_chain: Chain identifier of the binder in the input PDB.
-        positions: Comma-separated residue positions to keep fixed (optional).
-    """
-    loops: list
-    order: list
-    binder_chain: str
-    positions: str | None = None
-
-    # def __init__(self, loops: int, order: list, binder_chain: str,
-    #              positions: Optional[str] = None):
-    #     self.loops = loops
-    #     self.order = order
-    #     self.binder_chain = binder_chain
-    #     self.positions = positions
-
-
 #: The values ``design_mode`` accepts. ``BinderDesigner`` dispatches on exactly these
 #: strings, so a value outside the set has to be rejected rather than defaulted: an
 #: unrecognised mode used to fall through to de novo design, which completes normally and
@@ -866,15 +839,16 @@ class AdvancedSettings:
 
         return cls(**filtered_data)
 
-    def perform_advanced_settings_check(advanced_settings, bindcraft_folder="~/BindCraft/"):
-        """Normalize advanced settings after loading.
+    @staticmethod
+    def perform_advanced_settings_check(advanced_settings):
+        """Normalize and validate advanced settings after loading.
 
-        Currently sanitizes the ``omit_AAs`` field: empty/false-y values become
-        ``None`` and string values are stripped of surrounding whitespace.
+        Sanitizes the ``omit_AAs`` field -- empty/false-y values become ``None`` and
+        string values are stripped -- and refuses settings that would be read by nothing
+        or consumed deep inside a jitted callback hours into a run.
 
         Args:
             advanced_settings: Raw advanced-settings dict to normalize in place.
-            bindcraft_folder: BindCraft install root (reserved for path checks).
 
         Returns:
             The normalized advanced-settings dict.
@@ -1081,12 +1055,6 @@ class SettingsManager:
                 self.advanced.dalphaball_path = os.path.join(
                     bindcraft_folder, "functions", "DAlphaBall.gcc"
                 )
-
-        # Validate omit_AAs format
-        if self.advanced.omit_AAs in [None, False, '']:
-            self.advanced.omit_AAs = None
-        elif isinstance(self.advanced.omit_AAs, str):
-            self.advanced.omit_AAs = self.advanced.omit_AAs.strip()
 
     def get_af2_models(self):
         """Get AlphaFold2 model settings"""

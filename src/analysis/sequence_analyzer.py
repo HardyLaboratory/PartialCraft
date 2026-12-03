@@ -52,26 +52,3 @@ class SequenceAnalyzer:
             )
 
         return ' '.join(note_array)
-
-    @staticmethod
-    def check_sequence_composition(sequence: str) -> dict:
-        """
-        Analyze sequence composition
-
-        Args:
-            sequence: Protein sequence
-
-        Returns:
-            Dictionary with composition statistics
-        """
-        analysis = ProteinAnalysis(sequence)
-
-        return {
-            'length': len(sequence),
-            'molecular_weight': analysis.molecular_weight(),
-            'aromaticity': analysis.aromaticity(),
-            'instability_index': analysis.instability_index(),
-            'isoelectric_point': analysis.isoelectric_point(),
-            'secondary_structure_fraction': analysis.secondary_structure_fraction(),
-            'amino_acid_percent': analysis.get_amino_acids_percent()
-        }
