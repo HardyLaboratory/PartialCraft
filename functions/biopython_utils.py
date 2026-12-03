@@ -9,7 +9,13 @@ from scipy.spatial import cKDTree
 from Bio.PDB import PDBParser, DSSP, PDBIO, Selection, Superimposer
 from Bio.SeqUtils.ProtParam import ProteinAnalysis
 from Bio.PDB.Polypeptide import is_aa
-from .logging_utils import vprint
+try:
+    from .logging_utils import vprint
+except ImportError:  # loaded by path without package context, as the parity tests do
+    import logging
+
+    def vprint(message):
+        logging.getLogger(__name__).debug(message)
 
 # analyze sequence composition of design
 def validate_design_sequence(sequence, num_clashes, advanced_settings):
