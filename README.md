@@ -39,9 +39,7 @@ Everything this fork adds is off by default. With the shipped advanced settings 
 
 You can also install it through [ProteinDJ](https://github.com/HardyLaboratory/proteindj).
 
-PartialCraft needs an NVIDIA GPU, and PyRosetta, which is free for academic use and
-licensed for commercial use. 32 GB of GPU memory is comfortable; a large target and a long
-binder can exceed a smaller card.
+PartialCraft needs an NVIDIA GPU. It defaults to PyRosetta for interface scoring (free for academic use, licensed for commercial use), but can also use a free alternative based on [FreeBindCraft](https://github.com/cytokineking/FreeBindCraft) with the `--no-pyrosetta` flag. 32 GB of GPU memory is comfortable; a large target and a long binder can exceed a smaller card.
 
 ```bash
 git clone https://github.com/HardyLaboratory/mod-bindcraft [install_folder]
