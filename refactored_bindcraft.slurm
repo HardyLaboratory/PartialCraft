@@ -27,16 +27,20 @@ source "${CONDA_BASE}/bin/activate" "${BINDCRAFT_ENV}" || { echo "cannot activat
 # any loaded modules on this path, and overwriting it leaves jax with no GPU.
 export LD_LIBRARY_PATH=${CONDA_BASE}/lib:${LD_LIBRARY_PATH}
 
-# Get the directory where the bindcraft script is located
-SCRIPT_DIR=$(dirname "$0")
+# SLURM_SUBMIT_DIR is the directory where sbatch was run. Use it to find the script directory.
+# This works whether sbatch is called with absolute or relative paths.
+SCRIPT_DIR="${SLURM_SUBMIT_DIR:-.}"
+
+# Change to the project directory so relative paths work
+cd "$SCRIPT_DIR" || { echo "cannot cd to $SCRIPT_DIR"; exit 1; }
+
+# Verify we're in the right place
+[ -f "bindcraft_refactored.py" ] || { echo "Error: bindcraft_refactored.py not found in $(pwd)"; exit 1; }
 
 # Parsing command line options
 SETTINGS=""
-# Relative to the script, not to wherever sbatch was run from: the defaults used to
-# resolve against the submission directory, so submitting from anywhere but the
-# repository root failed the file check with a path the user had never typed.
-FILTERS="${SCRIPT_DIR}/settings_filters/default_filters.json"
-ADVANCED="${SCRIPT_DIR}/settings_advanced/default_4stage_multimer.json"
+FILTERS="settings_filters/default_filters.json"
+ADVANCED="settings_advanced/default_4stage_multimer.json"
 TEMP=$(getopt -o s:f:a: --long settings:,filters:,advanced: -n 'refactored_bindcraft.slurm' -- "$@")
 eval set -- "$TEMP"
 
@@ -61,4 +65,4 @@ echo "Running binder design for target ${SETTINGS}"
 echo "Design settings used: ${ADVANCED}"
 echo "Filtering designs based on ${FILTERS}"
 
-python -u "${SCRIPT_DIR}/bindcraft_refactored.py" --settings "${SETTINGS}" --filters "${FILTERS}" --advanced "${ADVANCED}"
+python -u "bindcraft_refactored.py" --settings "${SETTINGS}" --filters "${FILTERS}" --advanced "${ADVANCED}"
