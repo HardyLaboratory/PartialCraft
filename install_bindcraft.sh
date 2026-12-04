@@ -106,24 +106,6 @@ fi
 pip install pyrosetta-installer 
 python3 -c 'import pyrosetta_installer; pyrosetta_installer.install_pyrosetta()'
 
-# make sure all required packages were installed
-required_packages=(pip pandas libgfortran5 matplotlib numpy biopython scipy pdbfixer seaborn tqdm jupyter ffmpeg pyrosetta fsspec py3dmol chex dm-haiku dm-tree joblib ml-collections immutabledict optax jaxlib jax cuda-nvcc cudnn)
-missing_packages=()
-
-# Check each package
-for pkg in "${required_packages[@]}"; do
-    $pkg_manager list "$pkg" | grep -w "$pkg" >/dev/null 2>&1 || missing_packages+=("$pkg")
-done
-
-# If any packages are missing, output error and exit
-if [ ${#missing_packages[@]} -ne 0 ]; then
-    echo -e "Error: The following packages are missing from the environment:"
-    for pkg in "${missing_packages[@]}"; do
-        echo -e " - $pkg"
-    done
-    exit 1
-fi
-
 # install ColabDesign
 # Pinned to the commit src/custom_design/colabdesign was forked from, which is the commit the
 # apptainer images install. That partial copy patches individual files of this package and
@@ -161,12 +143,38 @@ wget -O "${params_file}" "https://storage.googleapis.com/alphafold/alphafold_par
 tar tf "${params_file}" >/dev/null 2>&1 || { echo -e "Error: Corrupt AlphaFold2 weights download"; exit 1; }
 tar -xvf "${params_file}" -C "${params_dir}" || { echo -e "Error: Failed to extract AlphaFold2weights"; exit 1; }
 [ -f "${params_dir}/params_model_5_ptm.npz" ] || { echo -e "Error: Could not locate extracted AlphaFold2 weights"; exit 1; }
-rm "${params_file}" || { echo -e "Warning: Failed to remove AlphaFold2 weights archive"; }
+rm -f "${params_file}" || { echo -e "Warning: Failed to remove AlphaFold2 weights archive"; }
 
 # chmod executables
 echo -e "Changing permissions for executables\n"
 chmod +x "${install_dir}/functions/dssp" || { echo -e "Error: Failed to chmod dssp"; exit 1; }
 chmod +x "${install_dir}/functions/DAlphaBall.gcc" || { echo -e "Error: Failed to chmod DAlphaBall.gcc"; exit 1; }
+
+# make sure all required packages were installed
+# packages installed via conda
+conda_packages=(pip pandas libgfortran5 matplotlib numpy biopython scipy pdbfixer seaborn tqdm jupyter ffmpeg fsspec py3dmol chex dm-haiku dm-tree joblib ml-collections immutabledict optax jaxlib jax cuda-nvcc cudnn)
+# packages installed via pip (checked with python import)
+pip_packages=(pyrosetta colabdesign nudgempnn)
+missing_packages=()
+
+# Check conda packages
+for pkg in "${conda_packages[@]}"; do
+    $pkg_manager list "$pkg" | grep -w "$pkg" >/dev/null 2>&1 || missing_packages+=("$pkg")
+done
+
+# Check pip packages by import
+for pkg in "${pip_packages[@]}"; do
+    python -c "import ${pkg//-/_}" >/dev/null 2>&1 || missing_packages+=("$pkg")
+done
+
+# If any packages are missing, output error and exit
+if [ ${#missing_packages[@]} -ne 0 ]; then
+    echo -e "Error: The following packages are missing from the environment:"
+    for pkg in "${missing_packages[@]}"; do
+        echo -e " - $pkg"
+    done
+    exit 1
+fi
 
 # finish
 if $standalone; then $pkg_manager deactivate; else conda deactivate; fi
