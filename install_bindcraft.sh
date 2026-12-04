@@ -46,17 +46,41 @@ SECONDS=0
 
 # set paths needed for installation and check for conda installation
 install_dir=$(pwd)
-CONDA_BASE=$(conda info --base 2>/dev/null) || { echo -e "Error: conda is not installed or cannot be initialised."; exit 1; }
+# micromamba, and mamba installed without conda, are standalone: they activate through their own shell hook
+standalone=false
+if [ "$pkg_manager" = "micromamba" ] || { [ "$pkg_manager" = "mamba" ] && ! command -v conda >/dev/null 2>&1; }; then
+  standalone=true
+fi
+
+if $standalone; then
+  # In interactive shells these are shell functions that this script does not inherit, so locate
+  # the binary and load its shell hook, which defines the function and `activate`.
+  if command -v "$pkg_manager" >/dev/null 2>&1; then
+    export MAMBA_EXE="$(command -v "$pkg_manager")"
+  fi
+  # MAMBA_EXE inherited from an interactive shell must be this package manager's own binary
+  [ "$(basename "$MAMBA_EXE")" = "$pkg_manager" ] && [ -x "$MAMBA_EXE" ] || { echo -e "Error: $pkg_manager binary not found. Set MAMBA_EXE or add $pkg_manager to PATH."; exit 1; }
+  CONDA_BASE="${MAMBA_ROOT_PREFIX:-$("$MAMBA_EXE" info 2>/dev/null | sed -n 's/^ *base environment : *\([^ ]*\).*/\1/p')}"
+  [ -n "$CONDA_BASE" ] || { echo -e "Error: could not determine the $pkg_manager root prefix. Set MAMBA_ROOT_PREFIX."; exit 1; }
+  export MAMBA_ROOT_PREFIX="$CONDA_BASE"
+  eval "$("$MAMBA_EXE" shell hook --shell bash --root-prefix "$CONDA_BASE")" || { echo -e "Error: $pkg_manager cannot be initialised."; exit 1; }
+else
+  CONDA_BASE=$(conda info --base 2>/dev/null) || { echo -e "Error: conda is not installed or cannot be initialised."; exit 1; }
+fi
 echo -e "Conda is installed at: $CONDA_BASE"
 
 ### BindCraft install begin, create base environment
 echo -e "Installing BindCraft environment\n"
 $pkg_manager create --name BindCraft python=3.10 -y || { echo -e "Error: Failed to create BindCraft conda environment"; exit 1; }
-conda env list | grep -w 'BindCraft' >/dev/null 2>&1 || { echo -e "Error: Conda environment 'BindCraft' does not exist after creation."; exit 1; }
+$pkg_manager env list | grep -w 'BindCraft' >/dev/null 2>&1 || { echo -e "Error: Conda environment 'BindCraft' does not exist after creation."; exit 1; }
 
 # Load newly created BindCraft environment
 echo -e "Loading BindCraft environment\n"
-source ${CONDA_BASE}/bin/activate ${CONDA_BASE}/envs/BindCraft || { echo -e "Error: Failed to activate the BindCraft environment."; exit 1; }
+if $standalone; then
+  $pkg_manager activate BindCraft || { echo -e "Error: Failed to activate the BindCraft environment."; exit 1; }
+else
+  source ${CONDA_BASE}/bin/activate ${CONDA_BASE}/envs/BindCraft || { echo -e "Error: Failed to activate the BindCraft environment."; exit 1; }
+fi
 [ "$CONDA_DEFAULT_ENV" = "BindCraft" ] || { echo -e "Error: The BindCraft environment is not active."; exit 1; }
 echo -e "BindCraft environment activated at ${CONDA_BASE}/envs/BindCraft"
 
@@ -88,7 +112,7 @@ missing_packages=()
 
 # Check each package
 for pkg in "${required_packages[@]}"; do
-    conda list "$pkg" | grep -w "$pkg" >/dev/null 2>&1 || missing_packages+=("$pkg")
+    $pkg_manager list "$pkg" | grep -w "$pkg" >/dev/null 2>&1 || missing_packages+=("$pkg")
 done
 
 # If any packages are missing, output error and exit
@@ -145,7 +169,7 @@ chmod +x "${install_dir}/functions/dssp" || { echo -e "Error: Failed to chmod ds
 chmod +x "${install_dir}/functions/DAlphaBall.gcc" || { echo -e "Error: Failed to chmod DAlphaBall.gcc"; exit 1; }
 
 # finish
-conda deactivate
+if $standalone; then $pkg_manager deactivate; else conda deactivate; fi
 echo -e "BindCraft environment set up\n"
 
 ############################################################################################################
