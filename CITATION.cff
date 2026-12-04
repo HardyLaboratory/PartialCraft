@@ -10,7 +10,7 @@ authors:
     given-names: Ben
   - family-names: Silke
     given-names: Dylan
-repository-code: https://github.com/ben-silke/mod-bindcraft
+repository-code: https://github.com/HardyLaboratory/mod-bindcraft
 license: MIT
 
 references:

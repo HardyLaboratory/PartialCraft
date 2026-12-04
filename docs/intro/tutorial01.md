@@ -79,12 +79,6 @@ or with too few interface contacts -- and the reason is printed; or it completes
 ProteinMPNN designs sequences for it, and each is predicted and scored. The filters are
 applied to those designed sequences, not to the trajectory.
 
-> [!NOTE]
-> Earlier versions of this page described a third outcome, a trajectory that completes
-> and then fails "the trajectory filters". There was a check in the code that looked
-> like that, but it could never reject anything, and it has been removed. Every
-> threshold in a filters file applies to a designed sequence.
-
 A trajectory that terminates early is not a failure of the run. BindCraft aborts a
 trajectory whose loss shows it is not going anywhere, which is what makes a campaign
 affordable. Expect a substantial fraction of trajectories to end this way.
