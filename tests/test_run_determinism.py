@@ -96,9 +96,9 @@ def test_the_design_loop_resolves_them_against_the_run_generator():
     calls = [n for n in ast.walk(fn)
              if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)
              and n.func.attr == "resolve_adjustments"]
-    assert len(calls) == 2, (
-        "length_adjustments and terminal_extensions must both be resolved in the "
-        "design loop, where the run generator is in scope")
+    assert len(calls) == 3, (
+        "region_lengths, length_adjustments and terminal_extensions must all be "
+        "resolved in the design loop, where the run generator is in scope")
     for call in calls:
         assert any(isinstance(a, ast.Name) and a.id == "rng" for a in call.args), (
             "resolve_adjustments must be given the run generator")

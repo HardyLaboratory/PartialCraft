@@ -48,17 +48,22 @@ intend to reproduce.
 
 ## Growing the binder
 
-`positions` cannot add residues that the input does not have. Two keys do:
+`positions` cannot add residues that the input does not have. `region_lengths` does:
 
-`length_adjustments`
-: Changes the length of the variable regions **between** fixed segments, one entry per
-  region: `[0, 0, 3, 0]` lengthens the third by three. A `"5-10"` string draws a new value
-  per trajectory.
+`region_lengths`
+: How long each variable region should be, N to C, one entry per region. `positions`
+  leaves one region between each consecutive pair of fixed segments and one at each
+  end, so the seven segments above leave eight regions. A `"10-20"` string draws a new
+  value per trajectory, and `null` keeps a region at its input length.
 
-`terminal_extensions`
-: Adds new residues before the first fixed segment and after the last, as
-  `[N_terminal, C_terminal]`. `[5, 8]` adds five and eight; `["5-10", "8-12"]` draws per
-  trajectory. See [terminal extensions](../terminal_extensions.md).
+These are lengths, not deltas, so nothing has to be worked out against the input. A
+region the input does not have is one of length 0, which is what grows a peptide into
+a folded binder: name the whole peptide in `positions` and give both flanks a length.
+
+Two older keys say the same things in deltas and cannot be combined with
+`region_lengths`: `length_adjustments` adjusts each region by so many residues, and
+`terminal_extensions` replaces the flank outside the first and last segment. See
+[terminal extensions](../terminal_extensions.md).
 
 The binder the trajectory builds is therefore longer than the chain it started from. The
 pipeline carries the built length forward to the validation model; the length in

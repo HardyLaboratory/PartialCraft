@@ -114,12 +114,14 @@ first.
 | `partial` | Partial hallucination. Named segments of an existing binder are held at their input coordinates and sequence, and the rest is rebuilt. |
 | `binder_redesign` | The whole of an existing binder is redesigned against the target, keeping its fold. |
 
-Partial hallucination adds `binder_chain`, `positions`, `loops` and `order`, plus four keys
+Partial hallucination adds `binder_chain`, `positions`, `loops` and `order`, plus the keys
 that change the size of what is built:
 
-- `length_adjustments` varies the regions between fixed segments.
-- `terminal_extensions` adds residues beyond the first and last fixed segment, so a peptide
-  can be grown into a folded binder.
+- `region_lengths` sets how long each variable region is, N to C, one entry per region.
+  `positions` leaves one region between each pair of fixed segments and one at each end,
+  and a region the input lacks has length 0, so the same key grows a peptide into a folded
+  binder and resizes a loop. `length_adjustments` and `terminal_extensions` say the same
+  things in deltas and are superseded by it.
 - `mask_rebuilt_region` drops the input coordinates over designable positions, so a rebuild
   is not templated on what was there.
 - `target_crop_pos` and `target_crop_radius` remove distal target residues from the

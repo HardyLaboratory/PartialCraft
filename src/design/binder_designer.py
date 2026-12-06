@@ -468,6 +468,8 @@ class BinderDesigner:
                 # has no access to the run generator and would draw these from numpy's
                 # global one -- leaving the binder's shape outside everything run_seed
                 # makes reproducible.
+                'region_lengths': TrajectorySettings.resolve_adjustments(
+                    getattr(self.settings.target, 'region_lengths', None), rng),
                 'length_adjustments': TrajectorySettings.resolve_adjustments(
                     getattr(self.settings.target, 'length_adjustments', None), rng),
                 'terminal_extensions': TrajectorySettings.resolve_adjustments(

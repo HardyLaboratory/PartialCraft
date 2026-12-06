@@ -8,8 +8,14 @@ pull request it arrived in.
 
 - Partial hallucination: named segments of an existing binder are held at their input
   coordinates and the rest is rebuilt, with `positions`, `loops` and `order`.
-- `length_adjustments` varies the regions between fixed segments;
-  `terminal_extensions` grows the binder beyond the chain it started from.
+- `region_lengths` sets how long each variable region is, N to C, one entry per region.
+  `positions` leaves one region between each pair of fixed segments and one at each
+  end, and a region the input chain lacks has length 0, so one key both grows a peptide
+  into a folded binder and resizes a loop. It supersedes `length_adjustments` and
+  `terminal_extensions`, which said the same things as deltas against the input: those
+  still work, and setting either alongside `region_lengths` is refused. A region
+  shrunk past zero used to invert, returning a shorter binder with the motif
+  misplaced, and is now refused on both spellings.
 - `mask_rebuilt_region` drops the input coordinates over designable positions, so a
   rebuild is not templated on what was there.
 - Target cropping through `target_crop_pos` and `target_crop_radius`, with
