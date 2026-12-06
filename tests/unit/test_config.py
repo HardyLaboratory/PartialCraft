@@ -60,13 +60,18 @@ class TestDesignMode:
 
 
 class TestLengths:
-    """`lengths` is read in every design mode, so an empty one has to fail at load.
+    """`lengths` is read in de novo design only, so an empty one has to fail just there.
 
     The field defaults to an empty list and only design_path, starting_pdb and
     chains are required, so a short settings file loaded cleanly and then died on
     `min() iterable argument is empty` in `_run_trajectory_iteration` -- after a
     GPU was allocated and PyRosetta had started, before any trajectory ran.
     README.md tells users a settings file only needs the keys it changes.
+
+    Partial hallucination and binder redesign rebuild an existing chain, so their binder
+    length comes from the PDB and the region layout. The key stayed mandatory for them
+    long after it stopped being read, and the number it forced still named the
+    trajectory -- a file could be called _l180_ while holding a 203-residue binder.
     """
 
     def _build(self, **kwargs):
@@ -89,6 +94,16 @@ class TestLengths:
     @pytest.mark.parametrize("lengths", [[60], [65, 150], [180, 200]])
     def test_a_real_range_is_accepted(self, lengths):
         assert self._build(lengths=lengths).lengths == lengths
+
+    @pytest.mark.parametrize("mode", ["partial", "binder_redesign"])
+    def test_absent_is_accepted_in_the_derived_length_modes(self, mode):
+        assert self._build(design_mode=mode).lengths == []
+
+    @pytest.mark.parametrize("mode", ["partial", "binder_redesign"])
+    def test_a_value_is_kept_but_reported_in_the_derived_length_modes(self, mode, capsys):
+        """Reported, not refused: every settings file written before this sets the key."""
+        assert self._build(design_mode=mode, lengths=[180, 200]).lengths == [180, 200]
+        assert "ignored" in capsys.readouterr().out
 
 
 class TestAdvancedSettings:

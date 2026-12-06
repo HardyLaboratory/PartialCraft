@@ -150,7 +150,10 @@ Examples:
     parser.add_argument(
         "--positions", help='Binder positions to redesign (e.g., "1-36,71-76" or "all")'
     )
-    parser.add_argument('--lengths', nargs='+', type=int, help='Design length range (e.g., 75 76)')
+    parser.add_argument('--lengths', nargs='+', type=int,
+                        help='De novo design length range (e.g., 75 76). Omitted by '
+                             'default: the other design modes take the binder length '
+                             'from the PDB and ignore this key.')
     parser.add_argument('--design-mode', default='partial', choices=['partial', 'fixed', 'free'],
                         help='Design mode (default: partial)')
     parser.add_argument(
@@ -243,19 +246,12 @@ Examples:
         positions = f"{args.binder_chain}{binder_first}-{binder_last}"
         position_ranges = [(binder_first, binder_last)]
 
-    # Handle lengths
-    if args.lengths:
-        lengths = args.lengths
-    elif args.interactive:
-        response = input(
-            f"\nDesign length range [default: {binder_length - 1} {binder_length}]: "
-        ).strip()
-        if response:
-            lengths = [int(x) for x in response.split()]
-        else:
-            lengths = [binder_length - 1, binder_length]
-    else:
-        lengths = [binder_length - 1, binder_length]
+    # Only de novo design reads `lengths`, and this generator does not write de novo
+    # configs: a partially hallucinated or redesigned binder takes its length from
+    # `binder_chain` in the PDB. The default used to be [binder_length - 1,
+    # binder_length], which named about half of all trajectories one residue short of the
+    # binder they actually held. Written now only when asked for explicitly.
+    lengths = args.lengths
 
     # Convert PDB path to relative path from project root
     pdb_path = Path(args.pdb_file)
@@ -281,12 +277,14 @@ Examples:
         "starting_pdb": starting_pdb,
         "chains": args.target_chain,
         "number_of_final_designs": args.num_designs,
-        "lengths": lengths,
         "design_mode": args.design_mode,
         "binder_chain": args.binder_chain,
         "target_fixed_positions": target_fixed,
         "positions": positions
     }
+
+    if lengths:
+        config["lengths"] = lengths
 
     # Add loop extensions if specified
     if args.loop_extensions:

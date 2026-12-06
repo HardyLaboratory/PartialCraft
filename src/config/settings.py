@@ -119,17 +119,28 @@ class TargetSettings:
                 f"design_mode must be one of {DESIGN_MODES}, got {self.design_mode!r}"
             )
 
-        # `lengths` is read unconditionally, in every design mode, to draw the
-        # binder length (binder_designer.py, `min(...)`/`max(...)`). The field
-        # defaults to an empty list, and only design_path, starting_pdb and
-        # chains are required, so a short settings file used to load cleanly and
-        # then die on `min() iterable argument is empty` once a GPU was already
-        # held. Fail here instead, naming the key.
-        if not self.lengths:
-            raise ValueError(
-                "lengths must name at least one binder length, e.g. [65, 150]; "
-                "the binder length of every trajectory is drawn from this range"
-            )
+        if self.design_mode == "binder":
+            # De novo design draws each trajectory's binder length from this range
+            # (binder_designer.py, `min(...)`/`max(...)`). The field defaults to an empty
+            # list, and only design_path, starting_pdb and chains are required, so a short
+            # settings file used to load cleanly and then die on `min() iterable argument
+            # is empty` once a GPU was already held. Fail here instead, naming the key.
+            if not self.lengths:
+                raise ValueError(
+                    "lengths must name at least one binder length, e.g. [65, 150]; "
+                    "the binder length of every trajectory is drawn from this range"
+                )
+        elif self.lengths:
+            # The other two modes rebuild an existing chain, so the binder length follows
+            # from the PDB and the region layout. `lengths` stayed required here long after
+            # it stopped being read: it still named the trajectory, so a file could be
+            # called _l180_ while holding a 203-residue binder. Accepted and reported
+            # rather than refused, because every settings file written before this sets it.
+            print(f"lengths {self.lengths!r} is ignored in design_mode "
+                  f"{self.design_mode!r}: the binder length comes from `binder_chain` in "
+                  "the starting PDB, and from `length_adjustments` and "
+                  "`terminal_extensions` where those are set.")
+
         if any(int(value) <= 0 for value in self.lengths):
             raise ValueError(f"lengths must all be positive, got {self.lengths!r}")
 
