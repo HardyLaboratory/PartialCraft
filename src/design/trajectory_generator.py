@@ -563,7 +563,11 @@ class TrajectoryGenerator:
 
         print(f"target chain fixed at: {trajectory_settings.target_fixed_positions}")
 
-        # Get length adjustments and terminal extensions from trajectory_settings
+        # Get the region sizing from trajectory_settings
+        region_lengths = trajectory_settings.region_lengths
+        if region_lengths is not None:
+            print(f"Using region lengths: {region_lengths}")
+
         length_adjustments = trajectory_settings.length_adjustments
         if length_adjustments is not None:
             print(f"Using length adjustments: {length_adjustments}")
@@ -589,6 +593,7 @@ class TrajectoryGenerator:
             print(f"rm_binder_sc: {self.advanced_settings.rm_binder_sc_design}")
             print(f"Binder chain: {binder_chain}")
             print(f"Fixed positions: {positions}")
+            print(f"Region lengths: {region_lengths}")
             print(f"Length adjustments: {length_adjustments}")
             print(f"Terminal extensions: {terminal_extensions}")
 
@@ -613,6 +618,7 @@ class TrajectoryGenerator:
             use_sidechains=self.advanced_settings.use_sidechains,  # optional
             # True selects AlphaFold2-multimer.
             use_multimer=self.advanced_settings.use_multimer_design,
+            region_lengths=region_lengths,  # Absolute length of each variable region
             length_adjustments=length_adjustments,  # Pass length adjustments for variable regions
             terminal_extensions=terminal_extensions,  # Pass terminal extensions
             mask_rebuilt_region=getattr(trajectory_settings, "mask_rebuilt_region", False),

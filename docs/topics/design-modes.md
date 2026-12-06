@@ -21,8 +21,9 @@ rather than rebuilding the whole binder.
 |---|---|
 | `binder_chain` | The chain in `starting_pdb` that is the existing binder. |
 | `positions` | Comma-separated residue ranges held fixed, in the input PDB's numbering. |
-| `length_adjustments` | How the loop lengths are set: per variable region, how many residues to add or remove. Entries may be ranges. |
-| `terminal_extensions` | `[N_terminal, C_terminal]` new residues added beyond the first and last fixed segment. Entries may be ranges. |
+| `region_lengths` | How long each variable region should be, N to C. One entry per region: `positions` leaves one between each pair of fixed segments plus one at each end. Entries may be ranges; `null` keeps a region as it is. |
+| `length_adjustments` | Superseded by `region_lengths`. Per variable region, how many residues to add or remove. Entries may be ranges. |
+| `terminal_extensions` | Superseded by `region_lengths`. `[N_terminal, C_terminal]` residues replacing the flank outside the first and last fixed segment. Entries may be ranges. |
 | `mask_rebuilt_region` | Drop the input coordinates over the rebuilt positions, so the design is not templated on what was there. |
 | `target_crop_pos`, `target_crop_radius` | Remove distal target residues from the model. |
 
@@ -65,5 +66,5 @@ settings are loaded, rather than falling through to de novo design.
 |---|---|
 | A target, and nothing else | `binder` |
 | A binder whose interface you want to keep, rebuilding the rest | `partial` |
-| A peptide you want grown into a folded binder | `partial` with `terminal_extensions` |
+| A peptide you want grown into a folded binder | `partial` with `region_lengths` |
 | A binder whose fold you want kept and sequence replaced | `binder_redesign` |

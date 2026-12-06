@@ -33,15 +33,35 @@ otherwise.
 The segments named here keep their exact input sequence. That is what "the motif was
 retained" means; backbone RMSD to the input is descriptive and does not establish it.
 
-## 4. Decide whether the binder grows
 
-`length_adjustments` sizes the loops between segments, one entry per region.
-`terminal_extensions` adds residues beyond the first and last segment. Both accept a range
-string to draw a value per trajectory.
 
-The binder the trajectory builds is then longer than the input chain, and the pipeline
-carries that length forward. Nothing asks you for it: `lengths` belongs to de novo design
-and this mode ignores it.
+## 4. Decide how long each variable region is
+
+`region_lengths` gives the length of every variable region, N to C. `positions` fixes
+how many there are: one between each consecutive pair of fixed segments, plus one at
+each end. Keep three segments and you have four regions.
+
+```json
+"positions": "1-20",
+"region_lengths": ["10-20", "30-50"]
+```
+
+That keeps residues 1-20 and builds 10-20 new residues before them and 30-50 after,
+for a binder of 60-90. A range string draws a value per trajectory. `null` leaves a
+region at its input length, and omitting the key leaves them all alone.
+
+These are lengths, not deltas, so you never work out a difference against the input.
+A region the input chain does not have is simply one of length 0, which is how a
+peptide grows into a folded binder: name the whole peptide in `positions` and give
+both flanks a length.
+
+The binder the trajectory builds may be longer or shorter than the input chain, and
+the pipeline carries the built length forward. The `lengths` key still describes the
+input.
+
+`length_adjustments` and `terminal_extensions` do the same job in deltas, and setting
+either alongside `region_lengths` is refused. See
+[target settings](../ref/target-settings.md).
 
 ## 5. Decide whether to crop the target
 

@@ -1,5 +1,14 @@
 # Terminal Extensions Feature
 
+!!! note "Superseded by `region_lengths`"
+
+    `region_lengths` states the length of every variable region, so it covers what this
+    page describes and the lengths of the regions between segments too, without deltas
+    and without the counting rule below. A terminal extension is just a region whose
+    input length is 0. `terminal_extensions` still works, but it cannot be combined
+    with `region_lengths`. See [target settings](ref/target-settings.md) and
+    [run partial hallucination](howto/partial-hallucination.md).
+
 ## Overview
 
 The `terminal_extensions` feature allows you to add new residues to the N-terminus and C-terminus of your binder during partial design, even when those residues don't exist in the starting PDB structure.
@@ -78,7 +87,12 @@ You can use both `terminal_extensions` and `length_adjustments` together:
 In this case:
 - `terminal_extensions` controls the N and C termini
 - `length_adjustments` controls the **internal gap** between B30 and B50
-- The number of `length_adjustments` values should match the number of **internal gaps** (not including termini)
+- One `length_adjustments` value per region it still has to size: every internal gap,
+  plus either end flank that holds residues and whose `terminal_extensions` entry is
+  `0`. In the example above both extensions are non-zero, so only the internal gap is
+  left and one value is right. Move the motif off a terminus, or set that side's
+  extension to `0`, and that flank needs a value too. `region_lengths` drops this rule
+  by asking for every region, always.
 
 ## Complete Example
 

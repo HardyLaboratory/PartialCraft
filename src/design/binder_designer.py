@@ -550,12 +550,16 @@ class BinderDesigner:
                 'positions': self.settings.target.positions,
                 'binder_chain': self.settings.target.binder_chain,
                 'target_fixed_positions': self.settings.target.target_fixed_positions,
-                # Drawn above, before the design name, which carries the length these two
-                # settings decide. Passing the drawn integers on keeps one draw per
-                # trajectory: TrajectorySettings re-processes them, and an integer resolves
-                # to itself without touching a generator.
-                'length_adjustments': length_adjustments,
-                'terminal_extensions': terminal_extensions,
+                # Resolved here rather than in TrajectorySettings.__post_init__, which
+                # has no access to the run generator and would draw these from numpy's
+                # global one -- leaving the binder's shape outside everything run_seed
+                # makes reproducible.
+                'region_lengths': TrajectorySettings.resolve_adjustments(
+                    getattr(self.settings.target, 'region_lengths', None), rng),
+                'length_adjustments': TrajectorySettings.resolve_adjustments(
+                    getattr(self.settings.target, 'length_adjustments', None), rng),
+                'terminal_extensions': TrajectorySettings.resolve_adjustments(
+                    getattr(self.settings.target, 'terminal_extensions', None), rng),
                 'mask_rebuilt_region': getattr(self.settings.target, 'mask_rebuilt_region', False),
                 # This dict is an explicit key list, not a copy of the target settings: a field
                 # added to TargetSettings and read off trajectory_settings is None here unless it

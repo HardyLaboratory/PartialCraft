@@ -117,16 +117,36 @@ first.
 | `partial` | Partial hallucination. Named segments of an existing binder are held at their input coordinates and sequence, and the rest is rebuilt. |
 | `binder_redesign` | The whole of an existing binder is redesigned against the target, keeping its fold. |
 
-Partial hallucination adds `binder_chain` and `positions`, plus four keys that change the
-size of what is built:
+Partial hallucination adds `binder_chain`, `positions`, `loops` and `order`, plus the keys
+that change the size of what is built:
 
-- `length_adjustments` sets the loop lengths, one entry per region between fixed segments.
-- `terminal_extensions` adds residues beyond the first and last fixed segment, so a peptide
-  can be grown into a folded binder.
+- `region_lengths` sets how long each rebuilt region is. `positions` says which segments
+  to keep; this says how much to build between and around them.
 - `mask_rebuilt_region` drops the input coordinates over designable positions, so a rebuild
   is not templated on what was there.
 - `target_crop_pos` and `target_crop_radius` remove distal target residues from the
   AlphaFold2 input, which is what makes a large target affordable.
+
+To keep the first helix of a 64-residue binder and grow new tails at both ends:
+
+```json
+"positions": "1-20",
+"region_lengths": ["10-20", "30-50"]
+```
+
+That keeps residues 1-20, builds 10-20 new residues before them and 30-50 after, and gives
+a binder of 60-90. A range draws its value per trajectory.
+
+One entry per region, and `positions` decides how many there are: one between each pair of
+kept segments, plus one at each end. So two kept segments means three regions. These are
+lengths, not changes, which is why nothing above refers to the 44 residues that followed
+helix 1 in the input. A region the input chain does not have starts at length 0, so this is
+also how a peptide grows into a folded binder: keep the whole peptide and give both ends a
+length.
+
+`length_adjustments` and `terminal_extensions` size the same regions by how far each one
+moves from the input. They still work, cannot be combined with `region_lengths`, and are
+superseded by it.
 
 See [design modes](docs/topics/design-modes.md) and
 [run partial hallucination](docs/howto/partial-hallucination.md).

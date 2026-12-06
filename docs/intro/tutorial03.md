@@ -38,22 +38,27 @@ it.
 
 ## Loop lengths, and growing the binder
 
-`positions` cannot add residues that the input does not have, and it cannot resize a loop
-either. Two keys do:
+Omit any of the three and a default is used, so name them explicitly for anything you
+intend to reproduce.
 
-`length_adjustments`
-: The way to set loop lengths. One entry per variable region: `[0, 0, 3, 0]` lengthens the
-  third by three, and a negative entry shortens one. A `"5-10"` string draws a new value
-  per trajectory, so successive trajectories try different loop lengths.
+## Growing the binder
 
-  The regions are counted from `positions` — each gap between consecutive fixed segments,
-  plus either flank left outside the outermost segment. Give the wrong number of entries
-  and the run stops and lists the regions it found.
+`positions` cannot add residues that the input does not have. `region_lengths` does:
 
-`terminal_extensions`
-: Adds new residues before the first fixed segment and after the last, as
-  `[N_terminal, C_terminal]`. `[5, 8]` adds five and eight; `["5-10", "8-12"]` draws per
-  trajectory. See [terminal extensions](../terminal_extensions.md).
+`region_lengths`
+: How long each variable region should be, N to C, one entry per region. `positions`
+  leaves one region between each consecutive pair of fixed segments and one at each
+  end, so the seven segments above leave eight regions. A `"10-20"` string draws a new
+  value per trajectory, and `null` keeps a region at its input length.
+
+These are lengths, not deltas, so nothing has to be worked out against the input. A
+region the input does not have is one of length 0, which is what grows a peptide into
+a folded binder: name the whole peptide in `positions` and give both flanks a length.
+
+Two older keys say the same things in deltas and cannot be combined with
+`region_lengths`: `length_adjustments` adjusts each region by so many residues, and
+`terminal_extensions` replaces the flank outside the first and last segment. See
+[terminal extensions](../terminal_extensions.md).
 
 The binder the trajectory builds is therefore a different length from the chain it started
 from. The pipeline works that length out before the trajectory starts, names the

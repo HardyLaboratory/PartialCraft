@@ -101,11 +101,14 @@ class TargetSettings:
     # // TODO: update positions to be binder_fixed_positions
     positions: str | None = None
     target_fixed_positions: str | None = None
-    # Residues to add or remove per variable region, [0,0,3,0]. This is how the loop
-    # lengths are set: the regions are whatever `positions` leaves out.
-    length_adjustments: list | None = None
+    # How long each variable region of a partial design should be, N to C, one entry
+    # per region: ints or "min-max" ranges drawn per trajectory, with null keeping a
+    # region at its input length. `positions` leaves one region between each pair of
+    # fixed segments plus one at each end, so a design keeping N segments has N+1.
+    region_lengths: list | None = None
+    length_adjustments: list | None = None  # Superseded by region_lengths [0,0,3,0]
     terminal_extensions: list | None = (
-        None  # List of [N-terminal, C-terminal] extensions as integers or ranges ["5-10", "8-12"]
+        None  # Superseded by region_lengths; [N-terminal, C-terminal] e.g. ["5-10", "8-12"]
     )
     mask_rebuilt_region: bool = False  # drop input coordinates over designable binder positions
     target_crop_pos: str | None = None  # target residues to keep in the model e.g. "A25-109"
@@ -144,6 +147,24 @@ class TargetSettings:
         if any(int(value) <= 0 for value in self.lengths):
             raise ValueError(f"lengths must all be positive, got {self.lengths!r}")
 
+        # Caught here rather than in prep, which runs once a GPU is already held. The
+        # two spellings count the variable regions differently, so a file setting both
+        # describes two different binders and there is no safe one to prefer.
+        if self.region_lengths is not None and (self.length_adjustments is not None
+                                                or self.terminal_extensions is not None):
+            also = [name for name in ("length_adjustments", "terminal_extensions")
+                    if getattr(self, name) is not None]
+            raise ValueError(
+                f"region_lengths cannot be combined with {' or '.join(also)}. "
+                "region_lengths states the length of every variable region, so it "
+                "replaces both; drop the other key(s)"
+            )
+        if self.region_lengths is not None and not self.region_lengths:
+            raise ValueError(
+                "region_lengths must name every variable region `positions` leaves, "
+                "e.g. [\"10-20\", \"30-50\"]; omit the key to leave them all unchanged"
+            )
+
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> 'TargetSettings':
         """Create TargetSettings from a settings dict, rejecting unknown keys.
@@ -180,9 +201,10 @@ class TrajectorySettings:
         binder_chain: Chain identifier of the binder (partial/redesign modes).
         positions: Comma-separated binder positions to keep fixed (optional).
         target_fixed_positions: Target residues to keep fixed (optional).
-        length_adjustments: Per-region length deltas, which is how the loop lengths
-            are set; ints or "min-max" ranges.
-        terminal_extensions: ``[N-terminal, C-terminal]`` extensions; ints or ranges.
+        region_lengths: Absolute length of each variable region, N to C; ints,
+            "min-max" ranges, or None to keep a region at its input length.
+        length_adjustments: Superseded. Per-region length deltas.
+        terminal_extensions: Superseded. ``[N-terminal, C-terminal]`` extensions.
     """
     design_name: str = ''
     length: int = 0
@@ -198,6 +220,7 @@ class TrajectorySettings:
     # // TODO: update positions to be binder_fixed_positions
     positions: str | None = None
     target_fixed_positions: str | None = None
+    region_lengths: list | None = None
     length_adjustments: list | None = None
     terminal_extensions: list | None = (
         None  # List of [N-terminal, C-terminal] extensions as integers or ranges ["5-10", "8-12"]
@@ -211,7 +234,9 @@ class TrajectorySettings:
     # partial_settings: Optional[PartialDesignSettings] = None
 
     def __post_init__(self):
-        """Process length_adjustments and terminal_extensions to resolve any ranges."""
+        """Resolve any ranges in the region-length settings."""
+        if self.region_lengths is not None:
+            self.region_lengths = self._process_region_lengths(self.region_lengths)
         if self.length_adjustments is not None:
             self.length_adjustments = self._process_length_adjustments(self.length_adjustments)
         if self.terminal_extensions is not None:
@@ -231,7 +256,10 @@ class TrajectorySettings:
         """
         if values is None:
             return None
-        return [cls._parse_adjustment_value(v, rng) for v in values]
+        # A None entry is region_lengths' "leave this region alone", and only the
+        # mapping knows what length that is, so it travels unresolved.
+        return [None if v is None else cls._parse_adjustment_value(v, rng)
+                for v in values]
 
     @staticmethod
     def _parse_adjustment_value(value, rng=None):
@@ -288,6 +316,37 @@ class TrajectorySettings:
             return int(draw.randint(min_val, max_val + 1))
         raise ValueError(f"Invalid length adjustment format: {value}. "
                        f"Expected int or string range like '5-10'")
+
+    def _process_region_lengths(self, lengths):
+        """
+        Process region_lengths, converting any ranges to random integers.
+
+        Args:
+            lengths: Absolute length per variable region, N to C. Each entry is an
+                int, a range string, or None to keep the region's input length.
+
+        Returns:
+            List of integers and Nones with all ranges resolved
+        """
+        processed = []
+        for i, value in enumerate(lengths):
+            if value is None:
+                processed.append(None)
+                continue
+            try:
+                resolved = self._parse_adjustment_value(value)
+            except Exception as e:
+                raise ValueError(
+                    f"Error processing region_lengths[{i}] = {value}: {e}") from e
+            if resolved < 0:
+                raise ValueError(
+                    f"region_lengths[{i}] = {value} resolved to {resolved}; a region "
+                    "cannot be shorter than nothing. These are lengths, not deltas"
+                )
+            processed.append(resolved)
+
+        print(f"Processed region lengths: {lengths} -> {processed}")
+        return processed
 
     def _process_length_adjustments(self, adjustments):
         """
