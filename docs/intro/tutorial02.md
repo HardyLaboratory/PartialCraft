@@ -1,4 +1,4 @@
-# Tutorial part 2: Read what the run produced
+# Tutorial part 2: Interpreting the results
 
 The run from [part 1](tutorial01.md) wrote everything under `design_path`. This part is
 about finding the designs worth ordering and about why the rest were rejected.

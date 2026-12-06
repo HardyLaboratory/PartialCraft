@@ -11,7 +11,7 @@ This part assumes a PDB holding both the target and an existing binder.
 
 ```json
 {
-    "design_path": "/scratch/me/partial_run/",
+    "design_path": "partial_design_results",
     "binder_name": "graft",
     "starting_pdb": "./inputs/complex.pdb",
     "chains": "B",
