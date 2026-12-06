@@ -141,11 +141,23 @@ class TargetSettings:
             # rather than refused, because every settings file written before this sets it.
             print(f"lengths {self.lengths!r} is ignored in design_mode "
                   f"{self.design_mode!r}: the binder length comes from `binder_chain` in "
-                  "the starting PDB, and from `length_adjustments` and "
-                  "`terminal_extensions` where those are set.")
+                  "the starting PDB, and in partial mode from `region_lengths`, "
+                  "`length_adjustments` or `terminal_extensions` where those are set.")
 
         if any(int(value) <= 0 for value in self.lengths):
             raise ValueError(f"lengths must all be positive, got {self.lengths!r}")
+
+        # 0 used to load cleanly, run the pipeline, write header-only stats and print
+        # "Design Complete!" on the way to exit 0, which reads as a successful run that
+        # happened to find nothing. No value is a sentinel for "unlimited": the acceptance
+        # check in validators.py stops as soon as the count is reached.
+        if (isinstance(self.number_of_final_designs, bool)
+                or not isinstance(self.number_of_final_designs, int)
+                or self.number_of_final_designs < 1):
+            raise ValueError(
+                "number_of_final_designs must be a positive whole number, got "
+                f"{self.number_of_final_designs!r}"
+            )
 
         # Caught here rather than in prep, which runs once a GPU is already held. The
         # two spellings count the variable regions differently, so a file setting both

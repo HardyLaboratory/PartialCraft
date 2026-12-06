@@ -35,6 +35,18 @@ class BinderDesigner:
     #: and low enough that a systematic fault does not consume an allocation.
     MAX_CONSECUTIVE_PROCESSING_FAILURES = 20
 
+    #: The chain letters a trajectory PDB uses, which are not the input's. Both binder
+    #: prep paths set ``_lengths = [target_len, binder_len]`` and ColabDesign labels the
+    #: written complex from that list, so a trajectory always has exactly two chains:
+    #: the whole target as 'A', however many chains it was read from, and the binder as
+    #: 'B'. Anything addressing a trajectory file wants these letters; anything
+    #: addressing the input PDB wants the `chains` setting. Passing the input's letters
+    #: to a trajectory is how a target chain named 'B' came to collide with the binder's
+    #: own label and stop ProteinMPNN, and how any other letter would have asked it for
+    #: a chain the file does not contain.
+    TRAJECTORY_TARGET_CHAIN = "A"
+    TRAJECTORY_BINDER_CHAIN = "B"
+
     def __init__(self, settings_manager, design_paths, file_paths, binding_mode='binder'):
         """
         Initialize BindCraft designer
@@ -60,7 +72,9 @@ class BinderDesigner:
         self.mpnn_opt = MPNNOptimizer(
             self.settings.advanced,
             self.paths,
-            self.settings.target.chains
+            # Its chain and fix_pos strings are applied to a trajectory PDB, never to
+            # the input, so they have to be the trajectory's letters.
+            self.TRAJECTORY_TARGET_CHAIN
         )
         self.predictor = PredictionEngine(
             self.settings.advanced,
@@ -723,7 +737,11 @@ class BinderDesigner:
         print(f'{trajectory_pdb=}')
         print(f'{trajectory_relaxed=}')
 
-        binder_chain = "B"
+        # Relax trajectory
+        with phase_timer.phase("relax_trajectory", self.trajectory_n, design_name):
+            self.scorer.relax_structure(trajectory_pdb, trajectory_relaxed)
+
+        binder_chain = self.TRAJECTORY_BINDER_CHAIN
 
         # Calculate metrics
         failed = False

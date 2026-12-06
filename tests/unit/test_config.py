@@ -161,6 +161,39 @@ class TestLengths:
         assert "ignored" in capsys.readouterr().out
 
 
+class TestNumberOfFinalDesigns:
+    """0 used to read as a successful run that happened to find nothing.
+
+    The key loaded unvalidated, so a run asking for no designs allocated a GPU, walked
+    the whole pipeline, wrote header-only stats and printed "Design Complete!" on its
+    way to exit 0. No value is a sentinel for "unlimited": the acceptance check in
+    validators.py stops as soon as the count is reached, so 0 stops it at once.
+    """
+
+    def _build(self, **kwargs):
+        return TargetSettings(
+            design_path="/tmp/t", starting_pdb="t.pdb", chains="A",
+            design_mode="partial", **kwargs)
+
+    @pytest.mark.parametrize("value", [0, -1, -100])
+    def test_non_positive_is_rejected(self, value):
+        with pytest.raises(ValueError, match="number_of_final_designs"):
+            self._build(number_of_final_designs=value)
+
+    @pytest.mark.parametrize("value", ["many", 1.5, None, True, False])
+    def test_a_non_integer_is_rejected(self, value):
+        """True would otherwise pass as 1, since bool is a subclass of int."""
+        with pytest.raises(ValueError, match="number_of_final_designs"):
+            self._build(number_of_final_designs=value)
+
+    @pytest.mark.parametrize("value", [1, 5, 100])
+    def test_a_positive_count_is_accepted(self, value):
+        assert self._build(number_of_final_designs=value).number_of_final_designs == value
+
+    def test_the_default_is_accepted(self):
+        assert self._build().number_of_final_designs == 100
+
+
 class TestAdvancedSettings:
     """Tests for AdvancedSettings class"""
 

@@ -50,6 +50,8 @@ That keeps residues 1-20 and builds 10-20 new residues before them and 30-50 aft
 for a binder of 60-90. A range string draws a value per trajectory. `null` leaves a
 region at its input length, and omitting the key leaves them all alone.
 
+![A worked example. An input chain of 70 residues holds residues 12-24 and 40-58, which leaves three variable regions: one at each end and one between them. region_lengths gives each a length, here 8, null and 20-30, so the binder the trajectory builds is 75-85 residues and the held segments carry their exact sequence across.](../img/region-spec.svg)
+
 These are lengths, not deltas, so you never work out a difference against the input.
 A region the input chain does not have is simply one of length 0, which is how a
 peptide grows into a folded binder: name the whole peptide in `positions` and give

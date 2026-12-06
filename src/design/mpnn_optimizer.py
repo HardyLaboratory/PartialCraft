@@ -15,11 +15,13 @@ class MPNNOptimizer:
         Args:
             advanced_settings: AdvancedSettings object
             design_paths: DesignPaths object
-            target_chains: the target's chain IDs, as the ``chains`` target
-                setting gives them -- one letter, or several comma-separated.
-                Withheld from redesign, and named before the binder so the
-                binder is the last chain in the complex, which is what
-                nudgempnn_bias.install and every ``[-length:]`` slice here
+            target_chains: the target's chain IDs **as the trajectory PDB labels
+                them**, which is 'A' -- not the ``chains`` target setting, whose
+                letters describe the input PDB and do not address a trajectory.
+                Every string built from this is handed to ``prep_inputs`` against
+                a trajectory file. Withheld from redesign, and named before the
+                binder so the binder is the last chain in the complex, which is
+                what nudgempnn_bias.install and every ``[-length:]`` slice here
                 assume.
         """
         self.advanced_settings = advanced_settings

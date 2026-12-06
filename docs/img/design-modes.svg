@@ -1,0 +1,77 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 372" width="800" height="372" role="img" aria-labelledby="title desc">
+<title id="title">The three design modes</title>
+<desc id="desc">Three rows compare what you supply with what the trajectory builds. In binder mode you supply a target and every residue is designed. In partial mode you supply an existing binder; the segments named in positions keep their sequence and the regions between them are rebuilt, at lengths you set. In binder_redesign mode the fold is kept and the whole sequence replaced.</desc>
+<!-- Palette and type from partialbindcraft-experiments/tools/paper_palette.py.
+     Dark blue is the seeded step of the arm ramp, so it names what you seeded;
+     the light step names what the loop wrote. Every string is INK, which is why
+     no label sits on the dark fill.
+     shortcut: fixed white surface, so the figure ignores the MkDocs dark-mode
+     toggle; swap for a light/dark pair if that starts to grate. -->
+<style>
+  .f { font-family: Arial, "Helvetica Neue", Helvetica, "Liberation Sans", "Nimbus Sans", sans-serif; fill: #1a1a1a; }
+  .h { font-size: 12px; font-weight: 700; }
+  .b { font-size: 10.5px; }
+  .seg { stroke: #1a1a1a; stroke-width: 1; }
+  .ln { stroke: #1a1a1a; stroke-width: 1.3; fill: none; }
+  .rule { stroke: #cfcdc8; stroke-width: 1; }
+</style>
+<defs>
+  <marker id="a" viewBox="0 0 10 10" refX="10" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+    <path d="M0,0 L10,5 L0,10 z" fill="#1a1a1a"/>
+  </marker>
+</defs>
+<rect x="0.5" y="0.5" width="799" height="371" fill="#ffffff" stroke="#cfcdc8"/>
+
+<text class="f h" x="170" y="42">You supply</text>
+<text class="f h" x="460" y="42">The trajectory builds</text>
+<path class="rule" d="M24,52 H776"/>
+
+<!-- binder -->
+<text class="f h" x="24" y="89">binder</text>
+<text class="f b" x="24" y="104">de novo</text>
+<rect class="seg" x="170" y="76" width="250" height="26" fill="#e4e3df"/>
+<text class="f b" x="295" y="93" text-anchor="middle">target chains only</text>
+<path class="ln" marker-end="url(#a)" d="M428,89 H456"/>
+<rect class="seg" x="460" y="76" width="230" height="26" fill="#78B9F5"/>
+<text class="f b" x="575" y="93" text-anchor="middle">every residue designed</text>
+<text class="f b" x="460" y="118">length drawn from lengths</text>
+<path class="rule" d="M24,146 H776"/>
+
+<!-- partial -->
+<text class="f h" x="24" y="179">partial</text>
+<text class="f b" x="24" y="194">partial hallucination</text>
+<rect class="seg" x="170" y="166" width="30" height="26" fill="#e4e3df"/>
+<rect class="seg" x="200" y="166" width="50" height="26" fill="#264E9C"/>
+<rect class="seg" x="250" y="166" width="35" height="26" fill="#e4e3df"/>
+<rect class="seg" x="285" y="166" width="65" height="26" fill="#264E9C"/>
+<rect class="seg" x="350" y="166" width="70" height="26" fill="#e4e3df"/>
+<text class="f b" x="170" y="208">an existing binder chain, and the</text>
+<text class="f b" x="170" y="222">segments to keep: positions</text>
+<path class="ln" marker-end="url(#a)" d="M428,179 H456"/>
+<rect class="seg" x="460" y="166" width="35" height="26" fill="#78B9F5"/>
+<rect class="seg" x="495" y="166" width="50" height="26" fill="#264E9C"/>
+<rect class="seg" x="545" y="166" width="55" height="26" fill="#78B9F5"/>
+<rect class="seg" x="600" y="166" width="65" height="26" fill="#264E9C"/>
+<rect class="seg" x="665" y="166" width="85" height="26" fill="#78B9F5"/>
+<text class="f b" x="460" y="208">the held segments at their exact input sequence,</text>
+<text class="f b" x="460" y="222">everything between them rebuilt to region_lengths</text>
+<path class="rule" d="M24,236 H776"/>
+
+<!-- binder_redesign -->
+<text class="f h" x="24" y="269">binder_redesign</text>
+<text class="f b" x="24" y="284">full redesign</text>
+<rect class="seg" x="170" y="256" width="250" height="26" fill="#e4e3df"/>
+<text class="f b" x="295" y="273" text-anchor="middle">an existing binder chain</text>
+<path class="ln" marker-end="url(#a)" d="M428,269 H456"/>
+<rect class="seg" x="460" y="256" width="250" height="26" fill="#78B9F5"/>
+<text class="f b" x="585" y="273" text-anchor="middle">the same fold, a new sequence</text>
+<text class="f b" x="460" y="298">same length, and no residue can be held</text>
+
+<!-- legend -->
+<rect x="170" y="334" width="14" height="10" fill="#264E9C" stroke="#1a1a1a" stroke-width="0.5"/>
+<text class="f b" x="190" y="343">held at your input sequence</text>
+<rect x="358" y="334" width="14" height="10" fill="#78B9F5" stroke="#1a1a1a" stroke-width="0.5"/>
+<text class="f b" x="378" y="343">written by the loop</text>
+<rect x="512" y="334" width="14" height="10" fill="#e4e3df" stroke="#1a1a1a" stroke-width="0.5"/>
+<text class="f b" x="532" y="343">input, not designed here</text>
+</svg>

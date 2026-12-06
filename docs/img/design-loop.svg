@@ -1,0 +1,94 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 590" width="800" height="590" role="img" aria-labelledby="title desc">
+<title id="title">The design loop</title>
+<desc id="desc">One trajectory runs six stages in order: sampling, hallucination, trajectory filters, ProteinMPNN, validation and scoring, acceptance. Stages that write the binder are marked blue, stages that score or filter it green. Three exits lead to discarded output. The loop repeats until enough designs are accepted.</desc>
+<!-- Palette and type from partialbindcraft-experiments/tools/paper_palette.py:
+     blue names what writes the binder, green what judges it, every string is INK.
+     shortcut: the surface is fixed white, so the figure does not follow the MkDocs
+     dark-mode toggle; swap for a two-file light/dark pair if that starts to grate. -->
+<style>
+  .f { font-family: Arial, "Helvetica Neue", Helvetica, "Liberation Sans", "Nimbus Sans", sans-serif; fill: #1a1a1a; }
+  .h { font-size: 12px; font-weight: 700; }
+  .b { font-size: 10.5px; }
+  .box { fill: #ffffff; stroke: #1a1a1a; stroke-width: 1.3; }
+  .bin { fill: #e4e3df; stroke: #1a1a1a; stroke-width: 1; }
+  .ln { stroke: #1a1a1a; stroke-width: 1.3; fill: none; }
+</style>
+<defs>
+  <marker id="a" viewBox="0 0 10 10" refX="10" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+    <path d="M0,0 L10,5 L0,10 z" fill="#1a1a1a"/>
+  </marker>
+</defs>
+<rect x="0.5" y="0.5" width="799" height="589" fill="#ffffff" stroke="#cfcdc8"/>
+
+<!-- 1 sample -->
+<rect class="box" x="186" y="56" width="300" height="48"/>
+<rect x="187" y="57" width="5" height="46" fill="#8f8b83"/>
+<text class="f h" x="202" y="75">Sample the trajectory</text>
+<text class="f b" x="202" y="90">length, seed, helicity, region lengths</text>
+<!-- 2 hallucination -->
+<rect class="box" x="186" y="126" width="300" height="48"/>
+<rect x="187" y="127" width="5" height="46" fill="#78B9F5"/>
+<text class="f h" x="202" y="145">Hallucination</text>
+<text class="f b" x="202" y="160">AlphaFold2 in reverse, gradient on the sequence</text>
+<!-- 3 trajectory filters -->
+<rect class="box" x="186" y="196" width="300" height="48"/>
+<rect x="187" y="197" width="5" height="46" fill="#35984C"/>
+<text class="f h" x="202" y="215">Trajectory filters</text>
+<text class="f b" x="202" y="230">PyRosetta relax, clash and pLDDT gates</text>
+<!-- 4 mpnn -->
+<rect class="box" x="186" y="266" width="300" height="48"/>
+<rect x="187" y="267" width="5" height="46" fill="#78B9F5"/>
+<text class="f h" x="202" y="285">ProteinMPNN</text>
+<text class="f b" x="202" y="300">sequences for that backbone, motif withheld</text>
+<!-- 5 validation -->
+<rect class="box" x="186" y="336" width="300" height="48"/>
+<rect x="187" y="337" width="5" height="46" fill="#7CC974"/>
+<text class="f h" x="202" y="355">Validation and scoring</text>
+<text class="f b" x="202" y="370">predict in complex and alone, score the interface</text>
+<!-- 6 acceptance -->
+<rect class="box" x="186" y="406" width="300" height="48"/>
+<rect x="187" y="407" width="5" height="46" fill="#156234"/>
+<text class="f h" x="202" y="425">Acceptance</text>
+<text class="f b" x="202" y="440">every threshold in the filters file</text>
+<!-- outcome -->
+<rect class="box" x="186" y="486" width="300" height="44"/>
+<rect x="187" y="487" width="5" height="42" fill="#156234"/>
+<text class="f h" x="202" y="505">Accepted/</text>
+<text class="f b" x="202" y="520">ranked in final_design_stats.csv</text>
+
+<!-- down arrows -->
+<path class="ln" marker-end="url(#a)" d="M336,104 V126"/>
+<path class="ln" marker-end="url(#a)" d="M336,174 V196"/>
+<path class="ln" marker-end="url(#a)" d="M336,244 V266"/>
+<path class="ln" marker-end="url(#a)" d="M336,314 V336"/>
+<path class="ln" marker-end="url(#a)" d="M336,384 V406"/>
+<path class="ln" marker-end="url(#a)" d="M336,454 V486"/>
+
+<!-- exits -->
+<path class="ln" marker-end="url(#a)" d="M486,150 H556"/>
+<rect class="bin" x="556" y="131" width="214" height="38"/>
+<text class="f b" x="568" y="147">Early termination</text>
+<text class="f b" x="568" y="161">a loss going nowhere, logged</text>
+
+<path class="ln" marker-end="url(#a)" d="M486,220 H556"/>
+<rect class="bin" x="556" y="201" width="214" height="38"/>
+<text class="f b" x="568" y="217">Trajectory/Clashing/</text>
+<text class="f b" x="568" y="231">Trajectory/LowConfidence/</text>
+
+<path class="ln" marker-end="url(#a)" d="M486,430 H556"/>
+<rect class="bin" x="556" y="411" width="214" height="38"/>
+<text class="f b" x="568" y="427">Rejected/</text>
+<text class="f b" x="568" y="441">tallied in failure_csv.csv</text>
+
+<!-- repeat -->
+<path class="ln" marker-end="url(#a)" d="M186,508 H136 V80 H186"/>
+<text class="f b" text-anchor="middle" transform="rotate(-90 126 294)" x="126" y="294">repeat until number_of_final_designs are accepted</text>
+
+<!-- legend -->
+<rect x="186" y="550" width="14" height="10" fill="#78B9F5" stroke="#1a1a1a" stroke-width="0.5"/>
+<text class="f b" x="206" y="559">writes the binder</text>
+<rect x="320" y="550" width="14" height="10" fill="#35984C" stroke="#1a1a1a" stroke-width="0.5"/>
+<text class="f b" x="340" y="559">scores and filters it</text>
+<rect x="462" y="550" width="14" height="10" fill="#e4e3df" stroke="#1a1a1a" stroke-width="0.5"/>
+<text class="f b" x="482" y="559">discarded, with a row saying why</text>
+</svg>

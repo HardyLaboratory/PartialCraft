@@ -39,4 +39,4 @@ wheelhouse/
 packages/
 *.egg-info/
 
-experiments/
+experiments/*

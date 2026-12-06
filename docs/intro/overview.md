@@ -4,6 +4,8 @@ PartialCraft designs protein binders. It is a fork of
 [BindCraft](https://github.com/martinpacesa/BindCraft) (Pacesa et al.,
 [Nature 646, 483-492](https://doi.org/10.1038/s41586-025-09429-6)) which adds new functionality, such as improved speed, utilisation of NudgeMPNN, partial design, and new loss functions.
 
+![What a run reads and what it writes. Three JSON settings files go in, one per flag. bindcraft.py repeats the design loop over them. Four directories come out under design_path: Accepted, Rejected, Trajectory and MPNN, each with the CSV that describes it.](../img/run-io.svg)
+
 ## What a run does
 
 A run repeats one trajectory until enough designs pass the filters:
