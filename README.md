@@ -1,6 +1,10 @@
 # PartialCraft
 
 A protein binder design tool, built from [BindCraft](https://github.com/martinpacesa/BindCraft) (Pacesa et al.) and ColabDesign.
+We built PartialCraft as we were avid users of BindCraft, and impressed by the empirical success of the tool. If you use PartialCraft, please cite BindCraft too.
+PartialCraft is refactor of BindCraft which is intended to enable use of the same AF2 backpropagation -> MPNN -> Rosetta *de novo* design while introducing a class based architecture and some speed improvements and utilisation of NudgeMPNN (https://github.com/HardyLaboratory/NudgeMPNN).
+
+However, PartialCraft also enables the hallucination based motif-scaffolding, redesign of an interface, or hallucination of a whole binder chain.
 
 BindCraft starts every binder from a random sequence. PartialCraft can start from a binder you already have: hold part of it fixed and rebuild the rest, or redesign the whole of it against the same target. It adds the loss terms those modes need, and a loss term here is a function you register rather than an edit to the design loop.
 
