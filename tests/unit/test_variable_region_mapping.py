@@ -20,6 +20,7 @@ pytest.importorskip("numpy")
 import numpy as np
 
 from src.custom_design.colabdesign.af.prep import (
+    binder_fixed_pos_spec,
     calculate_variable_region_mapping,
 )
 
@@ -111,3 +112,28 @@ def test_an_extension_on_a_terminus_the_motif_already_reaches_is_allowed():
     fixed = list(range(20, BINDER_LEN))
     result = _map(BINDER_LEN, fixed, None, [0, 8])
     assert result["new_binder_len"] == BINDER_LEN + 8
+
+
+class TestBinderFixedPosSpec:
+    """``positions`` as ``prep_pos`` wants it.
+
+    Two callers now need this string: prep, which holds the named residues, and the design
+    loop, which derives the trajectory's length from the same layout before any model
+    exists. It was spelled inline in the generator while only one of them needed it.
+    """
+
+    @pytest.mark.parametrize("positions", [None, ""])
+    def test_nothing_named_stays_nothing(self, positions):
+        assert binder_fixed_pos_spec(positions, "A") is None
+
+    def test_every_range_gets_the_chain(self):
+        assert binder_fixed_pos_spec("1-9,11-20", "A") == "A1-9,A11-20"
+
+    def test_a_range_that_already_names_its_chain_is_left_alone(self):
+        assert binder_fixed_pos_spec("B1-9,B11-20", "B") == "B1-9,B11-20"
+
+    def test_whitespace_and_empty_entries_are_dropped(self):
+        assert binder_fixed_pos_spec(" 1-9 , 11-20 ,", "A") == "A1-9,A11-20"
+
+    def test_a_single_residue_works(self):
+        assert binder_fixed_pos_spec("27", "A") == "A27"

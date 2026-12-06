@@ -4,7 +4,6 @@
     "starting_pdb": "./inputs/target.pdb",
     "chains": "B",
     "target_hotspot_residues": "",
-    "lengths": [180, 200],
     "number_of_final_designs": 100,
     "design_mode": "partial",
     "binder_chain": "A",

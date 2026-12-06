@@ -489,14 +489,17 @@ class TestSsPercentageHelper:
 # C. partial-hallucination chain-prefix transform (pure logic)
 # =========================================================================== #
 def _prefix_binder_positions(positions, binder_chain):
-    """Faithful reproduction of the inline transform in
-    src/design/trajectory_generator.py::generate_partial_hallucination_trajectory.
+    """Faithful reproduction of ``binder_fixed_pos_spec`` in
+    src/custom_design/colabdesign/af/prep.py, which the partial path calls and the design
+    loop now calls too, to derive the trajectory's length from the same layout.
+    Reproduced rather than imported because that module pulls in colabdesign and JAX.
     A source guard (test below) ensures this stays in sync with the real code."""
     if not positions:
         return None
     return ",".join(
-        f"{binder_chain}{r.strip()}" if not r.strip()[0].isalpha() else r.strip()
-        for r in positions.split(",")
+        stripped if stripped[0].isalpha() else f"{binder_chain}{stripped}"
+        for part in positions.split(",")
+        if (stripped := part.strip())
     )
 
 
@@ -506,6 +509,7 @@ class TestChainPrefixTransform:
         ("27-88,100-110", "A", "A27-88,A100-110"),
         ("A27-88", "A", "A27-88"),
         (" 27-88 , 100-110 ", "A", "A27-88,A100-110"),
+        ("27-88,", "A", "A27-88"),
         (None, "A", None),
         ("", "A", None),
     ])
@@ -513,15 +517,22 @@ class TestChainPrefixTransform:
         assert _prefix_binder_positions(positions, chain) == expected
 
     def test_source_still_matches_reference(self):
-        """Guard: the real inline expression must still be present, so the reference
+        """Guard: the real expression must still be present, so the reference
         implementation above remains a valid stand-in.
 
         Quotes are normalised before matching, so reformatting the file does not fail
-        this. Only partial hallucination builds this string now -- see the test below.
+        this. The expression used to be inline in the generator. It moved to a named
+        function when the design loop needed the same string, to derive a trajectory's
+        binder length before any model exists.
         """
+        src = (ROOT / "src/custom_design/colabdesign/af/prep.py").read_text().replace("'", '"')
+        assert 'stripped if stripped[0].isalpha() else f"{binder_chain}{stripped}"' in src
+        assert 'for part in positions.split(",")' in src
+
+    def test_the_generator_calls_the_shared_helper(self):
+        """Spelling it inline again would let the two callers drift apart."""
         src = (ROOT / "src/design/trajectory_generator.py").read_text().replace("'", '"')
-        assert 'r_stripped if r_stripped[0].isalpha() else f"{binder_chain}{r_stripped}"' in src
-        assert 'for r in positions.split(",")' in src
+        assert "binder_fixed_pos=binder_fixed_pos_spec(positions, binder_chain)" in src
 
     def test_binder_redesign_no_longer_builds_a_position_string(self):
         """binder_redesign used to prefix and pass `positions`, and hold nothing.
