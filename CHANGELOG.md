@@ -7,8 +7,8 @@ pull request it arrived in.
 ## Design modes
 
 - Partial hallucination: named segments of an existing binder are held at their input
-  coordinates and the rest is rebuilt, with `positions`, `loops` and `order`.
-- `length_adjustments` varies the regions between fixed segments;
+  coordinates and the rest is rebuilt, with `positions`.
+- `length_adjustments` sets the lengths of the loops between fixed segments;
   `terminal_extensions` grows the binder beyond the chain it started from.
 - `mask_rebuilt_region` drops the input coordinates over designable positions, so a
   rebuild is not templated on what was there.
@@ -19,6 +19,15 @@ pull request it arrived in.
   before the trajectory ran (#38). Building the validation model at the sampled length
   raised `Incompatible shapes` after the optimisation had already succeeded, in 24 of 145
   task logs of one campaign.
+- `lengths` is only a de novo setting now. Partial hallucination and binder
+  redesign rebuild an existing chain, so the design loop works their length out before the
+  trajectory starts, from `binder_chain` in the starting PDB and from the region layout.
+  The sampled number had reached two places and was wrong in both. It named the
+  trajectory, and `create_config.py` defaulted it to one residue short of the binder about
+  half the time, so a file called `_l180_` could hold a 203-residue binder. It also scaled
+  the greedy mutation count, which therefore varied between trajectories of identical
+  shape. Setting the key in either mode is reported and ignored rather than required, and
+  a trajectory whose built length disagrees with its name is refused instead of saved.
 
 ## Loss terms
 
@@ -114,6 +123,14 @@ pull request it arrived in.
 - `run_seed: 0` seeds a run. Both sites read the seed as
   `advanced.run_seed or os.environ.get(...)`, and 0 is falsy, so an explicit zero
   produced an unseeded run.
-- The `XLA_FLAGS` to `TF_XLA_FLAGS` shim in `bindcraft_refactored.py` was a literal
-  `GADI = True` with no way to turn it off. It still runs by default, but obeys
-  `BINDCRAFT_XLA_FLAGS_SHIM=0` and no longer prints three diagnostic lines on every run.
+- The `XLA_FLAGS` to `TF_XLA_FLAGS` shim in `bindcraft_refactored.py` is gone. It began
+  as a literal `GADI = True`, became an env-var switch, and all along it deleted the
+  `--xla_gpu_enable_triton_gemm=false` that importing ColabDesign had just set.
+  `TF_XLA_FLAGS` is TensorFlow's JIT variable, while XLA and JAX read `XLA_FLAGS`, so
+  moving the value across did not relocate the flag, it disabled it. Triton GEMM stayed
+  on, and its autotuner rejected its own candidates and printed ten `buffer_comparator`
+  lines per rejection for the length of a run. Upstream `bindcraft.py` carries no such
+  shim and never had the noise.
+- Two stray prints. A leftover `list(structure.get_chains())=` debug line fired once per
+  trajectory, and the `Running binder design for target` banner came out blank because
+  `os.path.basename` was handed a path ending in a separator. It names the target now.

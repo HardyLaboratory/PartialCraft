@@ -25,29 +25,10 @@ from pathlib import Path
 # library start-up from the design work that follows.
 _PROCESS_START = time.time()
 
-# Importing colabdesign sets XLA_FLAGS, which TensorFlow does not read -- it wants
-# TF_XLA_FLAGS -- and which, left set, has been observed to upset XLA on the Gadi
-# images. The shim below moves the value across and clears the original.
-#
-# It was a literal `GADI = True` with no way to turn it off, which made a site-specific
-# workaround unconditional for everyone and printed three lines of diagnostics on every
-# run of every machine. It stays ON by default, so no existing run changes, but it is
-# now named for what it does and can be turned off with
-# BINDCRAFT_XLA_FLAGS_SHIM=0, and it reports only when it actually moved something.
-MOVE_XLA_FLAGS = os.environ.get("BINDCRAFT_XLA_FLAGS_SHIM", "1").lower() not in (
-    "0", "false", "no", ""
-)
-if MOVE_XLA_FLAGS:
-    # Imported for its side effect alone: importing it sets XLA_FLAGS, which the
-    # lines below move to TF_XLA_FLAGS. The name itself is never used here.
-    import colabdesign  # noqa: F401
-
-    moved = os.environ.pop("XLA_FLAGS", None)
-    if moved:
-        os.environ.setdefault("TF_XLA_FLAGS", moved)
-        print(f"Moved XLA_FLAGS to TF_XLA_FLAGS: {moved!r} "
-              f"(set BINDCRAFT_XLA_FLAGS_SHIM=0 to leave it alone)")
-
+# Nothing here touches XLA_FLAGS. Importing colabdesign, which the src.design import
+# below does, sets --xla_gpu_enable_triton_gemm=false; clearing it afterwards leaves
+# XLA's Triton GEMM autotuner to reject its own candidates and print ten
+# buffer_comparator lines per rejection for the length of the run.
 
 # Add src to path
 sys.path.insert(0, str(Path(__file__).parent))

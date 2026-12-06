@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-CLI tool to generate BindCraft configuration files from PDB structures.
+CLI tool to generate PartialCraft configuration files from PDB structures.
 
 This tool automatically extracts residue ranges from PDB files and generates
 JSON configuration files for partial hallucination runs.
@@ -114,7 +114,7 @@ def calculate_length_adjustments(ranges: list[tuple[int, int]], extensions: list
 
 def main():
     parser = argparse.ArgumentParser(
-        description='Generate BindCraft configuration files from PDB structures',
+        description='Generate PartialCraft configuration files from PDB structures',
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog="""
 Examples:
@@ -128,7 +128,6 @@ Examples:
     --binder-chain B \\
     --target-fixed 11-94 \\
     --positions 1-28,54-76 \\
-    --lengths 75 76 \\
     --design-mode partial
 
   # With loop extensions

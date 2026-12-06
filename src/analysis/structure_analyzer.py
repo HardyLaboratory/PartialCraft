@@ -98,7 +98,6 @@ class StructureAnalyzer:
         """
         parser = PDBParser(QUIET=True)
         structure = parser.get_structure("complex", trajectory_pdb)
-        print(f'{list(structure.get_chains())=}')
 
         binder_atoms = Selection.unfold_entities(structure[0][binder_chain], 'A') # A = atoms
         binder_coords = np.array([atom.coord for atom in binder_atoms])

@@ -125,6 +125,18 @@ def test_a_derived_length_mode_is_left_alone_when_bounded(check, fixed_seed, mod
     assert check(_designer([65, 150], max_trajectories=1, binding_mode=mode)) is None
 
 
+def test_a_seed_pool_cannot_vary_names_in_a_derived_length_mode(check, fixed_seed):
+    """Only de novo design installs a warm start, so a varied pool cannot vary the name.
+
+    The pool is built whenever `seed_sequences_fasta` is set, whatever the mode, and the
+    guard used to read it before the mode -- so a partial run with a pool of two lengths
+    looked like two possible names while the seed reached no trajectory at all.
+    """
+    pool = types.SimpleNamespace(seqs=["A" * 70, "A" * 71])
+    with pytest.raises(ValueError, match="same name"):
+        check(_designer([], binding_mode="partial", seed_pool=pool))
+
+
 def test_a_drawn_region_layout_is_left_alone(check, fixed_seed):
     """A range in length_adjustments draws a new length, and so a new name, per trajectory."""
     assert check(_designer([], binding_mode="partial", layout_is_drawn=True)) is None

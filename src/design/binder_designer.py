@@ -204,9 +204,7 @@ class BinderDesigner:
         # with no designs and status 0. See check_helper_binaries.
         SystemValidator.check_helper_binaries(self.settings.advanced)
 
-        print(
-            f"Running binder design for target {os.path.basename(self.settings.target.design_path)}"
-        )
+        print(f"Running binder design for target {self.settings.target.binder_name}")
         print(f"Design settings used: {self.settings.advanced.design_algorithm}")
 
         # Create dataframes
@@ -274,25 +272,26 @@ class BinderDesigner:
         if self.settings.advanced.max_trajectories not in (False, None):
             return
 
-        if self.seed_pool is not None:
-            # A seeded trajectory takes its length from the seed sequence.
-            lengths = sorted({len(sequence) for sequence in self.seed_pool.seqs})
-        elif self.binding_mode == 'binder':
-            lengths = list(range(min(self.settings.target.lengths),
-                                 max(self.settings.target.lengths) + 1))
-        elif self._layout_is_drawn_per_trajectory():
-            # A drawn region layout gives a different built length, and so a different
-            # name, from one trajectory to the next.
-            return
-        else:
-            # One input chain and one fixed layout build one length, whatever `lengths`
-            # says. Reading it here instead is what let this guard pass a run that could
-            # only ever produce a single name. The adjustments need no resolving: the
-            # branch above established that every entry is already an integer.
+        if self.binding_mode != 'binder':
+            # These modes rebuild the input chain, so they ignore `lengths` and any warm
+            # start alike. Reading `lengths` here is what let this guard wave through a
+            # run that could only ever produce one name.
+            if self._layout_is_drawn_per_trajectory():
+                # A drawn region layout builds a different length, and so a different
+                # name, from one trajectory to the next.
+                return
+            # The adjustments need no resolving: the branch above established that every
+            # entry is already an integer.
             lengths = [self._derived_binder_length(
                 getattr(self.settings.target, 'length_adjustments', None),
                 getattr(self.settings.target, 'terminal_extensions', None),
             )]
+        elif self.seed_pool is not None:
+            # A seeded trajectory takes its length from the seed sequence.
+            lengths = sorted({len(sequence) for sequence in self.seed_pool.seqs})
+        else:
+            lengths = list(range(min(self.settings.target.lengths),
+                                 max(self.settings.target.lengths) + 1))
         if len(lengths) > 1:
             return
 
@@ -448,8 +447,12 @@ class BinderDesigner:
 
         # A seeded trajectory takes its length from the seed rather than from the sampled
         # design_length, because the starting sequence has to fit the binder it initialises.
+        # Only de novo design installs a warm start -- the other two modes start from the
+        # input chain -- so only there does a seed sequence decide anything. The pool is
+        # built from `seed_sequences_fasta` whatever the mode, and letting it rename a
+        # trajectory it cannot seed would put a length in the name that nothing built.
         seed_sequence = seed_sequence_id = None
-        if self.seed_pool is not None:
+        if self.seed_pool is not None and self.binding_mode == 'binder':
             seed_sequence_id, seed_sequence = self.seed_pool.for_trajectory(self.trajectory_n)
             length = len(seed_sequence)
 
