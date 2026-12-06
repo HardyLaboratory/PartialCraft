@@ -144,10 +144,12 @@ class TestFixedPositions:
     """The fix_pos string handed to ProteinMPNN."""
 
     @staticmethod
-    def _opt(fix_interface=True):
+    def _opt(fix_interface=True, target_chains="A"):
         from src.design.mpnn_optimizer import MPNNOptimizer
         return MPNNOptimizer(
-            types.SimpleNamespace(mpnn_fix_interface=fix_interface), design_paths=None
+            types.SimpleNamespace(mpnn_fix_interface=fix_interface),
+            design_paths=None,
+            target_chains=target_chains,
         )
 
     def test_de_novo_matches_the_previous_behaviour(self):
@@ -170,6 +172,46 @@ class TestFixedPositions:
     def test_empty_interface_string_leaves_no_trailing_comma(self):
         assert self._opt()._fixed_positions("", "B20") == "A,B20"
         assert self._opt()._fixed_positions("", "") == "A"
+
+    def test_a_target_chain_that_is_not_A_is_the_one_withheld(self):
+        opt = self._opt(target_chains="C")
+        assert opt._fixed_positions("D12,D15", "") == "C,D12,D15"
+        assert opt._fixed_positions("", "") == "C"
+
+    def test_every_chain_of_a_multi_chain_target_is_withheld(self):
+        opt = self._opt(target_chains="A,B")
+        assert opt._fixed_positions("C12", "") == "A,B,C12"
+        assert opt._fixed_positions("", "") == "A,B"
+
+
+class TestDesignChains:
+    """The colabdesign `chain` string. The binder must come last."""
+
+    @staticmethod
+    def _opt(target_chains="A"):
+        from src.design.mpnn_optimizer import MPNNOptimizer
+        return MPNNOptimizer(
+            types.SimpleNamespace(mpnn_fix_interface=True),
+            design_paths=None,
+            target_chains=target_chains,
+        )
+
+    def test_de_novo_matches_the_previous_behaviour(self):
+        assert self._opt()._design_chains("B") == "A,B"
+
+    def test_a_target_that_is_not_chain_A_is_named_first(self):
+        assert self._opt(target_chains="C")._design_chains("D") == "C,D"
+
+    def test_a_multi_chain_target_keeps_the_binder_last(self):
+        assert self._opt(target_chains="A,B")._design_chains("C") == "A,B,C"
+
+    def test_a_binder_chain_that_is_also_a_target_chain_is_refused(self):
+        """colabdesign would load that chain twice and fix every position, so
+        ProteinMPNN would hand back the input sequence unchanged."""
+        with pytest.raises(ValueError, match="also a target chain"):
+            self._opt(target_chains="A")._design_chains("A")
+        with pytest.raises(ValueError, match="also a target chain"):
+            self._opt(target_chains="A,B")._design_chains("B")
 
 
 class TestMotifPositions:

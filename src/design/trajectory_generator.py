@@ -487,7 +487,6 @@ class TrajectoryGenerator:
         helicity_value: float,
         design_models: list,
         failure_csv: str,
-        # loops: int,
         ):
         """Generate a partial-hallucination trajectory for an existing binder.
 
@@ -499,7 +498,7 @@ class TrajectoryGenerator:
 
         Args:
             trajectory_settings: Per-trajectory settings; supplies fixed
-                positions, loop order, length adjustments and terminal extensions.
+                positions, length adjustments and terminal extensions.
             design_name: Name for this design.
             starting_pdb: Path to the existing binder/target complex PDB.
             chain: Target chain(s).
@@ -555,7 +554,7 @@ class TrajectoryGenerator:
         if target_hotspot_residues == "":
             target_hotspot_residues = None
 
-        # Get positions, order, and loops from trajectory_settings
+        # Get the fixed positions and the binder chain from trajectory_settings
         binder_chain = trajectory_settings.binder_chain
 
         positions = trajectory_settings.positions

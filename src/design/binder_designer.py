@@ -58,7 +58,8 @@ class BinderDesigner:
         )
         self.mpnn_opt = MPNNOptimizer(
             self.settings.advanced,
-            self.paths
+            self.paths,
+            self.settings.target.chains
         )
         self.predictor = PredictionEngine(
             self.settings.advanced,
@@ -414,8 +415,6 @@ class BinderDesigner:
         }
         if self.binding_mode == 'partial':
             trajectory_settings_dict.update({
-                'loops': self.settings.target.loops,
-                'order': self.settings.target.order,
                 'positions': self.settings.target.positions,
                 'binder_chain': self.settings.target.binder_chain,
                 'target_fixed_positions': self.settings.target.target_fixed_positions,

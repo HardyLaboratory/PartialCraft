@@ -39,6 +39,49 @@ def realised_iterations(logits_iterations, soft_iterations, temporary_iterations
 DESIGN_MODES = ("binder", "partial", "binder_redesign")
 
 
+def _reject_unknown_keys(cls, data, retired, label, tail):
+    """Raise on any key ``cls`` does not declare, naming a replacement where there is one.
+
+    Shared by the target and advanced settings. A key no version ever defined is most
+    likely a misspelling, so the message offers the near matches; a key a past version
+    did define is reported with what to set instead, because the file carrying it was
+    written against a version where it meant something.
+    """
+    valid_fields = {f.name for f in cls.__dataclass_fields__.values()}
+    unknown = [k for k in data if k not in valid_fields]
+    if not unknown:
+        return
+
+    import difflib
+
+    lines = []
+    for key in sorted(unknown):
+        if key in retired:
+            lines.append(f"  {key!r} -- {retired[key]}")
+            continue
+        near = difflib.get_close_matches(key, valid_fields, n=3, cutoff=0.7)
+        lines.append(f"  {key!r}" + (f" -- did you mean {', '.join(near)}?"
+                                     if near else ""))
+    raise ValueError(f"{label} contain keys this version does not define:\n"
+                     + "\n".join(lines) + tail)
+
+
+#: Target-settings keys that were once accepted and are not any more, mapped to what to do
+#: instead. Both were carried from the settings file through to ``TrajectorySettings`` and
+#: read by nothing, so a file that set them described a topology the run never built.
+RETIRED_TARGET_SETTINGS = {
+    "loops": (
+        "removed: it was never read. The loops are whatever `positions` leaves out, and "
+        "their lengths come from `length_adjustments` -- one entry per variable region, "
+        'e.g. [0, 0, 3, 0], or a range string like "5-10" drawn per trajectory'
+    ),
+    "order": (
+        "removed: it was never read. Segments are always connected in the order "
+        "`positions` lists them; no permuted topology was ever built"
+    ),
+}
+
+
 @dataclass
 class TargetSettings:
     """Target protein and design settings"""
@@ -54,13 +97,13 @@ class TargetSettings:
     number_of_final_designs: int = 100
     design_mode: str = "binder"  # Options: 'binder', 'partial', 'binder_redesign'
     # partial_settings: Optional[PartialDesignSettings] = None
-    loops: list = field(default_factory=list)
-    order: list = field(default_factory=list)
     binder_chain: str = ''
     # // TODO: update positions to be binder_fixed_positions
     positions: str | None = None
     target_fixed_positions: str | None = None
-    length_adjustments: list | None = None  # List of length changes for variable regions [0,0,3,0]
+    # Residues to add or remove per variable region, [0,0,3,0]. This is how the loop
+    # lengths are set: the regions are whatever `positions` leaves out.
+    length_adjustments: list | None = None
     terminal_extensions: list | None = (
         None  # List of [N-terminal, C-terminal] extensions as integers or ranges ["5-10", "8-12"]
     )
@@ -92,16 +135,15 @@ class TargetSettings:
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> 'TargetSettings':
-        """Create TargetSettings from dictionary"""
-        # print(f'{data=}')
-        # partial_settings = PartialDesignSettings(
-        #     loops=data.pop("loops", 1),
-        #     order=data.pop("order", []),
-        #     binder_chain=data.pop("binder_chain", ""),
-        #     positions=data.pop("positions", None)
-        # )
-        # data['partial_settings'] = partial_settings
-        # print(f'{partial_settings=}')
+        """Create TargetSettings from a settings dict, rejecting unknown keys.
+
+        ``cls(**data)`` already fails on a key the dataclass does not define, but with a
+        TypeError that names one key at a time and says nothing about what to set
+        instead. Checking here reports every offending key at once, with its replacement.
+        """
+        _reject_unknown_keys(
+            cls, data, RETIRED_TARGET_SETTINGS, "target settings",
+            "\nSee docs/ref/target-settings.md for the full list.")
         return cls(**data)
 
 
@@ -124,12 +166,11 @@ class TrajectorySettings:
         failure_csv: Path to the CSV tracking trajectory failures.
         starting_pdb: Path to the input/target PDB.
         target_hotspot_residues: Hotspot residues to target on the receptor.
-        loops: Variable loop regions (partial mode).
-        order: Segment order (partial mode).
         binder_chain: Chain identifier of the binder (partial/redesign modes).
         positions: Comma-separated binder positions to keep fixed (optional).
         target_fixed_positions: Target residues to keep fixed (optional).
-        length_adjustments: Per-region length deltas; ints or "min-max" ranges.
+        length_adjustments: Per-region length deltas, which is how the loop lengths
+            are set; ints or "min-max" ranges.
         terminal_extensions: ``[N-terminal, C-terminal]`` extensions; ints or ranges.
     """
     design_name: str = ''
@@ -142,8 +183,6 @@ class TrajectorySettings:
     starting_pdb: str = ''
     target_hotspot_residues: str = ''
     anti_hotspot_residues: str = ''
-    loops: list = field(default_factory=list)
-    order: list = field(default_factory=list)
     binder_chain: str = ''
     # // TODO: update positions to be binder_fixed_positions
     positions: str | None = None
@@ -296,20 +335,6 @@ class TrajectorySettings:
             f"(N-term: {processed[0]}, C-term: {processed[1]})"
         )
         return processed
-
-    # @classmethod
-    # def from_dict(cls, data: Dict[str, Any]) -> 'TargetSettings':
-    #     """Create TargetSettings from dictionary"""
-    #     print(f'{data=}')
-    #     partial_settings = PartialDesignSettings(
-    #         loops=data.pop("loops", 1),
-    #         order=data.pop("order", []),
-    #         binder_chain=data.pop("binder_chain", ""),
-    #         positions=data.pop("positions", None)
-    #     )
-    #     # print(f'{partial_settings=}')
-    #     return cls(partial_settings=partial_settings, **data)
-
 
 
 # BindCraft ships inter_contact_distance at 20.0. Named so the anti-hotspot resolution can
@@ -808,26 +833,13 @@ class AdvancedSettings:
         would complete normally with the bias off: a treatment arm identical to
         its control. Two pilots were voided that way before this check existed.
         """
+        _reject_unknown_keys(
+            cls, data, RETIRED_SETTINGS, "advanced settings",
+            "\nEvery optional term is switched on by one of these keys, so a "
+            "misspelling leaves the term off and the run looks configured. "
+            "See docs/ref/advanced-settings.md for the full list.")
+
         valid_fields = {f.name for f in cls.__dataclass_fields__.values()}
-        unknown = [k for k in data if k not in valid_fields]
-        if unknown:
-            import difflib
-
-            lines = []
-            for key in sorted(unknown):
-                if key in RETIRED_SETTINGS:
-                    lines.append(f"  {key!r} -- {RETIRED_SETTINGS[key]}")
-                    continue
-                near = difflib.get_close_matches(key, valid_fields, n=3, cutoff=0.7)
-                lines.append(f"  {key!r}" + (f" -- did you mean {', '.join(near)}?"
-                                             if near else ""))
-            raise ValueError(
-                "advanced settings contain keys this version does not define:\n"
-                + "\n".join(lines)
-                + "\nEvery optional term is switched on by one of these keys, so a "
-                  "misspelling leaves the term off and the run looks configured. "
-                  "See docs/ref/advanced-settings.md for the full list.")
-
         filtered_data = {k: v for k, v in data.items() if k in valid_fields}
         filtered_data = cls.perform_advanced_settings_check(filtered_data)
 

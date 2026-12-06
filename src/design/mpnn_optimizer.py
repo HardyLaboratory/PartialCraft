@@ -8,27 +8,34 @@ from . import nudgempnn_bias
 class MPNNOptimizer:
     """Optimizes binder sequences using ProteinMPNN"""
 
-    def __init__(self, advanced_settings, design_paths):
+    def __init__(self, advanced_settings, design_paths, target_chains):
         """
         Initialize MPNN optimizer
 
         Args:
             advanced_settings: AdvancedSettings object
             design_paths: DesignPaths object
+            target_chains: the target's chain IDs, as the ``chains`` target
+                setting gives them -- one letter, or several comma-separated.
+                Withheld from redesign, and named before the binder so the
+                binder is the last chain in the complex, which is what
+                nudgempnn_bias.install and every ``[-length:]`` slice here
+                assume.
         """
         self.advanced_settings = advanced_settings
         self.design_paths = design_paths
+        self.target_chains = target_chains
         self.mpnn_model = None
 
     def _fixed_positions(self, trajectory_interface_residues: str, motif_positions: str) -> str:
         """Positions withheld from ProteinMPNN redesign, as a colabdesign fix_pos string.
 
-        The target chain is always withheld. The interface is withheld when
+        The target chains are always withheld. The interface is withheld when
         mpnn_fix_interface is set. Motif positions are withheld whenever they exist,
         independently of that setting: they are the input the design was built around,
         not a choice the sequence design gets to make.
         """
-        fixed = ['A']
+        fixed = [self.target_chains]
         if self.advanced_settings.mpnn_fix_interface and trajectory_interface_residues:
             fixed.append(trajectory_interface_residues)
             print(f"Fixing interface residues: {trajectory_interface_residues}")
@@ -44,6 +51,20 @@ class MPNNOptimizer:
                 seen.add(token)
                 parts.append(token)
         return ','.join(parts)
+
+    def _design_chains(self, binder_chain: str) -> str:
+        """The colabdesign ``chain`` string: target chains first, binder last.
+
+        The binder goes last because nudgempnn_bias.install reads the designed
+        chain off the end of the complex, and because every ``[-length:]`` slice
+        in this file does too.
+        """
+        if binder_chain in self.target_chains.split(','):
+            raise ValueError(
+                f"binder chain {binder_chain!r} is also a target chain "
+                f"({self.target_chains!r}). ColabDesign would load that chain "
+                f"twice and fix every position, so nothing would be designed.")
+        return self.target_chains + ',' + binder_chain
 
     def generate_sequences(
         self,
@@ -95,8 +116,7 @@ class MPNNOptimizer:
             seed=seed
         )
 
-        # Determine which chains to design
-        design_chains = 'A,' + binder_chain
+        design_chains = self._design_chains(binder_chain)
 
         fixed_positions = self._fixed_positions(trajectory_interface_residues, motif_positions)
 

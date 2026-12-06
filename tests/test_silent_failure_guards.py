@@ -10,8 +10,12 @@ the target, went with the structural loss terms.
 
 import pytest
 
-from src.config.settings import AdvancedSettings
+from src.config.settings import AdvancedSettings, TargetSettings
 from src.utils.dataframe_manager import DataFrameManager
+
+#: The three keys every TargetSettings needs, so a test can vary only the fourth.
+MINIMAL_TARGET = {"design_path": "/tmp/t", "starting_pdb": "t.pdb", "chains": "A",
+                  "lengths": [65, 150]}
 
 # ------------------------------------------- a misspelled key left the term off
 
@@ -49,6 +53,34 @@ def test_a_valid_settings_dict_still_loads():
 def test_an_empty_settings_dict_still_loads():
     """A settings file carries only the keys it changes."""
     assert AdvancedSettings.from_dict({}).nudgempnn_terms == ""
+
+
+# ------------------------------------- a target key that was accepted and read by nothing
+
+@pytest.mark.parametrize("key, value", [("loops", [1, 2, 1]), ("order", [0, 1, 2])])
+def test_a_retired_target_key_is_refused_and_names_its_replacement(key, value):
+    """Both reached TrajectorySettings and were never read again, so a file setting
+    them described a topology the run did not build."""
+    with pytest.raises(ValueError, match=r"length_adjustments|positions"):
+        TargetSettings.from_dict({**MINIMAL_TARGET, key: value})
+
+
+def test_an_unknown_target_key_is_rejected():
+    with pytest.raises(ValueError, match="does not define"):
+        TargetSettings.from_dict({**MINIMAL_TARGET, "postions": "1-9"})
+
+
+def test_the_target_rejection_suggests_the_key_that_was_meant():
+    with pytest.raises(ValueError, match="positions"):
+        TargetSettings.from_dict({**MINIMAL_TARGET, "postions": "1-9"})
+
+
+def test_a_valid_target_settings_dict_still_loads():
+    settings = TargetSettings.from_dict(
+        {**MINIMAL_TARGET, "design_mode": "partial", "binder_chain": "A",
+         "positions": "1-9,11-20", "length_adjustments": [2]})
+    assert settings.positions == "1-9,11-20"
+    assert settings.length_adjustments == [2]
 
 
 # ------------------------------- a failed measurement averaged as a perfect score
