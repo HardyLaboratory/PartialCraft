@@ -255,7 +255,7 @@ troubleshooting, use
 
 ### Contributing <a name="contributing"></a>
 
-Pull requests target `develop`. `ruff`, the unit suites and the documentation build run on
+Pull requests target `main`. `ruff`, the unit suites and the documentation build run on
 every one. See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ### Citations <a name="citations"></a>
@@ -300,5 +300,5 @@ what terms.
 ### Licence <a name="licence"></a>
 
 MIT, inherited from BindCraft, with a copyright line for this fork's authors alongside the
-upstream one. See [LICENSE](https://github.com/HardyLaboratory/PartialCraft/blob/develop/LICENSE). 
+upstream one. See [LICENSE](https://github.com/HardyLaboratory/PartialCraft/blob/main/LICENSE).
 PyRosetta and the AlphaFold2 parameters carry their own terms.

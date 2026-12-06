@@ -3,7 +3,10 @@ name: lint
 on:
   pull_request:
   push:
-    branches: [develop, master]
+    # `main` is this repository's default branch and what pull requests merge into.
+    # `develop` and `master` were named here and exist on no remote, so a direct push to
+    # main ran no checks at all. `develop` is kept in case the branch is created later.
+    branches: [main, develop]
 
 concurrency:
   group: lint-${{ github.ref }}

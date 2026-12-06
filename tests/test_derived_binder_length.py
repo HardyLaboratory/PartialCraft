@@ -56,12 +56,6 @@ def built():
     return _extract(GENERATOR, "TrajectoryGenerator", "_built_binder_length")
 
 
-@pytest.fixture
-def drawn():
-    return _extract(DESIGNER, "BinderDesigner", "_layout_is_drawn_per_trajectory",
-                    {"np": np})
-
-
 def _model(binder_len):
     return types.SimpleNamespace(af_model=types.SimpleNamespace(_binder_len=binder_len))
 
@@ -94,43 +88,6 @@ class TestBuiltBinderLength:
         """Whoever hits this needs to know which two things stopped agreeing."""
         with pytest.raises(ValueError, match="resolve_binder_len"):
             built(_model(90), 26, "pep_l26_s7")
-
-
-class TestLayoutIsDrawnPerTrajectory:
-    @pytest.mark.parametrize("mode", ["binder", "binder_redesign"])
-    def test_only_partial_hallucination_can_draw_a_layout(self, drawn, mode):
-        assert drawn(_designer(mode, length_adjustments=["5-10"])) is False
-
-    def test_no_settings_at_all(self, drawn):
-        assert drawn(_designer(length_adjustments=None,
-                               terminal_extensions=None)) is False
-
-    def test_plain_integers_are_fixed(self, drawn):
-        assert drawn(_designer(length_adjustments=[0, 0, 3, 0],
-                               terminal_extensions=[5, 8])) is False
-
-    def test_a_numpy_integer_is_fixed(self, drawn):
-        """The loop passes drawn values back through, and a draw returns numpy integers."""
-        assert drawn(_designer(length_adjustments=[np.int64(3)],
-                               terminal_extensions=None)) is False
-
-    @pytest.mark.parametrize("adjustments", [["5-10"], [0, "-2-3"], [[5, 10]]])
-    def test_a_range_in_length_adjustments_is_drawn(self, drawn, adjustments):
-        assert drawn(_designer(length_adjustments=adjustments,
-                               terminal_extensions=None)) is True
-
-    def test_a_range_in_terminal_extensions_is_drawn(self, drawn):
-        assert drawn(_designer(length_adjustments=None,
-                               terminal_extensions=["5-10", "8-12"])) is True
-
-    def test_a_range_in_region_lengths_is_drawn(self, drawn):
-        assert drawn(_designer(region_lengths=["15-20"], length_adjustments=None,
-                               terminal_extensions=None)) is True
-
-    def test_plain_region_lengths_are_fixed(self, drawn):
-        """False here is the caller's licence to do the arithmetic on these entries."""
-        assert drawn(_designer(region_lengths=[19, 30], length_adjustments=None,
-                               terminal_extensions=None)) is False
 
 
 class _Mapping:

@@ -221,6 +221,16 @@ def main():
     settings.validate_and_configure_paths(bindcraft_folder)
     print("✓ Paths configured")
 
+    # The input structure, checked here rather than where it is first read. Every stage
+    # of this pipeline reads coordinates, so a wrong path cannot produce anything -- but
+    # nothing checked it, so the failure arrived inside the design loop, after the GPU
+    # check, the settings load and the output directories. On a cluster that is a queue
+    # wait and an allocation start spent on a filename.
+    if not os.path.isfile(settings.target.starting_pdb):
+        print(f"Error: starting_pdb not found: {settings.target.starting_pdb}")
+        sys.exit(1)
+    print(f"✓ Starting PDB: {settings.target.starting_pdb}")
+
     # Enable JAX persistent compilation cache if requested (parity-safe throughput win).
     # Must happen before any model is built/compiled (i.e. before designer.run()).
     configure_compilation_cache(settings.advanced)

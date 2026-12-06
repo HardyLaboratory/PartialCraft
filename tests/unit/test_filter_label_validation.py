@@ -25,11 +25,13 @@ ROOT = Path(__file__).resolve().parents[2]
 
 pytest.importorskip("pandas")
 
+_stubbed = []
 for _pkg in ("src", "src.utils", "src.scoring"):
     if _pkg not in sys.modules:
         _m = types.ModuleType(_pkg)
         _m.__path__ = [str(ROOT / _pkg.replace(".", "/"))]
         sys.modules[_pkg] = _m
+        _stubbed.append(_pkg)
 
 _spec = importlib.util.spec_from_file_location(
     "src.scoring.filters", str(ROOT / "src/scoring/filters.py"))
@@ -38,6 +40,15 @@ _mod.__package__ = "src.scoring"
 sys.modules["src.scoring.filters"] = _mod
 _spec.loader.exec_module(_mod)
 FilterEngine = _mod.FilterEngine
+
+# Drop the stubs again. They exist only so the path-load above can resolve
+# `src.scoring` as a package. Left in sys.modules they shadow the real packages for the
+# rest of the session, and a later `from ..scoring import FilterEngine` in
+# src/design/binder_designer.py fails with "cannot import name ... (unknown location)".
+# That made this file's import order decide whether other suites passed. FilterEngine is
+# already bound above, so removing them costs nothing.
+for _pkg in _stubbed:
+    sys.modules.pop(_pkg, None)
 
 DESIGN_LABELS = ["Average_i_pAE", "1_i_pAE", "Average_pLDDT", "Average_InterfaceAAs"]
 

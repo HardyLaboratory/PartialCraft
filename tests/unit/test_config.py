@@ -59,6 +59,61 @@ class TestDesignMode:
                 lengths=[60, 80])
 
 
+class TestPartialOnlyKeys:
+    """Seven target keys reach a trajectory only in `partial` mode.
+
+    `BinderDesigner._run_trajectory_iteration` builds the TrajectorySettings from an
+    explicit key list, and only its `partial` branch names these. Set one in either other
+    mode and it loaded cleanly, reached nothing, and the trajectory ran on the defaults
+    instead: no region resize, the input backbone kept as a template, the whole target
+    modelled. The run finished and wrote plausible rows, so the output was
+    indistinguishable from the experiment that was actually asked for.
+
+    docs/ref/target-settings.md lists all seven under a heading naming redesign too, so
+    the docs promised they worked.
+    """
+
+    PARTIAL_ONLY = [
+        ("target_fixed_positions", "A20-30"),
+        ("region_lengths", ["10-20", 30]),
+        ("length_adjustments", [0, 3]),
+        ("terminal_extensions", ["5-10", 8]),
+        ("mask_rebuilt_region", True),
+        ("target_crop_pos", "A25-109"),
+        ("target_crop_radius", 12.0),
+    ]
+
+    def _settings(self, mode, **extra):
+        return TargetSettings(
+            design_path="/tmp/t", starting_pdb="t.pdb", chains="A",
+            design_mode=mode, lengths=[60, 80] if mode == "binder" else [],
+            binder_chain="B", **extra)
+
+    @pytest.mark.parametrize("mode", ["binder", "binder_redesign"])
+    @pytest.mark.parametrize("key,value", PARTIAL_ONLY, ids=[k for k, _ in PARTIAL_ONLY])
+    def test_refused_outside_partial_mode(self, mode, key, value):
+        with pytest.raises(ValueError, match=key):
+            self._settings(mode, **{key: value})
+
+    @pytest.mark.parametrize("key,value", PARTIAL_ONLY, ids=[k for k, _ in PARTIAL_ONLY])
+    def test_accepted_in_partial_mode(self, key, value):
+        """The guard must not refuse the mode these keys were written for."""
+        settings = self._settings("partial", positions="1-20", **{key: value})
+        assert getattr(settings, key) == value
+
+    @pytest.mark.parametrize("mode", ["binder", "binder_redesign"])
+    def test_an_unset_key_is_not_refused(self, mode):
+        """Defaults must stay silent, or every de novo run fails at startup."""
+        assert self._settings(mode).design_mode == mode
+
+    def test_the_refusal_names_every_offending_key_at_once(self):
+        with pytest.raises(ValueError) as caught:
+            self._settings("binder", target_crop_pos="A25-109", mask_rebuilt_region=True)
+        message = str(caught.value)
+        assert "target_crop_pos" in message and "mask_rebuilt_region" in message
+        assert "partial" in message
+
+
 class TestLengths:
     """`lengths` is read in de novo design only, so an empty one has to fail just there.
 

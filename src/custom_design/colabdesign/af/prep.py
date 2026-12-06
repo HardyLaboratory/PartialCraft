@@ -485,6 +485,22 @@ class _af_prep:
           binder_fixed_indices_absolute = binder_pos_info["pos"]
           binder_fixed_indices_relative = binder_fixed_indices_absolute - self._target_len
 
+          # A spec that resolves to nothing has to be refused here. prep_pos turns a
+          # reversed range like "45-20" into range(45, 21) -- empty -- and raises
+          # nothing, so no fixed mask and no opt["fix_pos"] were set and
+          # BinderDesigner._motif_positions returned "", which left ProteinMPNN free to
+          # rewrite the motif as well. The run was a de novo run filed as a partial one.
+          # The upstream check only asks that `positions` be a non-empty *string*, which
+          # "1-45,60-50" is.
+          if len(binder_fixed_indices_relative) == 0:
+              raise ValueError(
+                  f"positions {binder_fixed_pos!r} resolves to no residue of the binder "
+                  f"chain. A reversed range such as '45-20' parses to an empty set "
+                  f"rather than failing, so nothing would be held fixed and the "
+                  f"trajectory would be de novo design under a partial label. Write "
+                  f"each range low-to-high."
+              )
+
           # Create a modified pos_info with relative indices for variable region calculation
           binder_pos_info_relative = {"pos": binder_fixed_indices_relative}
       else:
@@ -961,7 +977,13 @@ def calculate_variable_region_mapping(original_binder_len, fixed_positions_parse
     # Indices within the binder chain, so a numbering gap in the input PDB does not
     # appear here: two segments the author numbered apart are adjacent if the residues
     # between them were never modelled.
-    fixed_pos = np.sort(fixed_positions_parsed['pos'])
+    # unique, not just sorted: overlapping ranges in `positions` ("1-45,45-100") repeat a
+    # residue, and the repeat split the region layout at that index and emitted the old
+    # residue into two new rows. The binder came out one residue longer than its input,
+    # everything C-terminal of the motif shifted by one, and the distogram loss was asked
+    # to place two residues at one point. resolve_binder_len repeats this arithmetic, so
+    # the trajectory name agreed and the built-length guard saw nothing wrong.
+    fixed_pos = np.unique(fixed_positions_parsed['pos'])
     segments, slot_lengths_old = binder_region_slots(original_binder_len, fixed_pos)
 
     if region_lengths is not None:

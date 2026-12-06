@@ -1,12 +1,16 @@
 name: docs
 
 # Builds the documentation site from README.md and docs/ with MkDocs, and publishes
-# it to GitHub Pages on every push to develop. A pull request builds the site
+# it to GitHub Pages on every push to main. A pull request builds the site
 # without publishing, so a broken link fails the check.
+#
+# This said `develop`, which exists on no remote, so the site was never published
+# automatically -- only a manual workflow_dispatch could deploy it. One branch publishes,
+# so that the site has a single source.
 
 on:
   push:
-    branches: [develop]
+    branches: [main]
   pull_request:
   workflow_dispatch:
 

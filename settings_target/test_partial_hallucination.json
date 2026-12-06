@@ -1,7 +1,7 @@
 {
     "design_path": "./outputs/test_partial/",
     "binder_name": "test_partial",
-    "starting_pdb": "./inputs/target.pdb",
+    "starting_pdb": "./inputs/REPLACE_WITH_YOUR_TARGET_BINDER_COMPLEX.pdb",
     "chains": "B",
     "target_hotspot_residues": "",
     "number_of_final_designs": 100,

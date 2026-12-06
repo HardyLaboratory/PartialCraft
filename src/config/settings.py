@@ -165,6 +165,37 @@ class TargetSettings:
                 "e.g. [\"10-20\", \"30-50\"]; omit the key to leave them all unchanged"
             )
 
+        # These seven reach a trajectory only on the partial-hallucination branch of
+        # `BinderDesigner._run_trajectory_iteration`, which builds the TrajectorySettings
+        # from an explicit key list. In the other two modes they loaded cleanly, reached
+        # nothing, and the trajectory ran on the defaults instead: no region resize, the
+        # input backbone kept as a template, the whole target modelled. The run completed
+        # and wrote plausible rows, so a campaign could spend a GPU-week on a different
+        # experiment from the one that was asked for. Refused rather than warned, because
+        # the output of such a run is indistinguishable from the intended one.
+        if self.design_mode != "partial":
+            ignored = [
+                name for name, value in (
+                    ("target_fixed_positions", self.target_fixed_positions),
+                    ("region_lengths", self.region_lengths),
+                    ("length_adjustments", self.length_adjustments),
+                    ("terminal_extensions", self.terminal_extensions),
+                    ("mask_rebuilt_region", self.mask_rebuilt_region),
+                    ("target_crop_pos", self.target_crop_pos),
+                    ("target_crop_radius", self.target_crop_radius),
+                )
+                if value
+            ]
+            if ignored:
+                raise ValueError(
+                    f"{', '.join(ignored)} {'is' if len(ignored) == 1 else 'are'} read "
+                    f"only in design_mode 'partial', and design_mode is "
+                    f"{self.design_mode!r}. The trajectory would silently use the "
+                    f"defaults -- no region resize, the input backbone kept as a "
+                    f"template, the whole target modelled -- and still write plausible "
+                    f"results. Drop the key(s), or set design_mode to 'partial'."
+                )
+
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> 'TargetSettings':
         """Create TargetSettings from a settings dict, rejecting unknown keys.
@@ -958,6 +989,9 @@ class AdvancedSettings:
         _choices = {
             "anti_hotspot_strategy": ("auto", "off", "centroid", "hotspots"),
             "anti_hotspot_draw": ("fixed", "per_trajectory"),
+            "design_algorithm": ("2stage", "3stage", "4stage", "greedy", "mcmc",
+                                 "pssm_semigreedy"),
+            "loss_objective": ("iptm", "ipsae", "actifptm"),
         }
         for key, allowed in _choices.items():
             value = advanced_settings.get(key)

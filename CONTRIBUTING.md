@@ -2,8 +2,8 @@
 
 ## Branches
 
-Cut branches from `develop` and open pull requests against `develop`. `master` is updated
-from `develop` in a single merge, and is not a target for feature work.
+Cut branches from `main` and open pull requests against `main`. It is the default branch
+and the only long-lived one.
 
 ## What runs on a pull request
 

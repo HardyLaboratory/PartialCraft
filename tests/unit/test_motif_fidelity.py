@@ -1,15 +1,24 @@
 """Unit tests for motif fidelity measurement and motif position plumbing."""
 
+import importlib.util
 import types
 
 import numpy as np
 import pytest
 
-# `src.scoring.motif_fidelity` reaches PyRosetta through the `src` package __init__. PyRosetta is
-# licensed and not on PyPI, so this suite runs in the container and skips on a
-# plain interpreter.
-pytest.importorskip("pyrosetta")
+#: The four classes at the end of this file import `src.design`, which pulls in the
+#: ColabDesign package. The motif-fidelity tests themselves need neither that nor
+#: PyRosetta, so the guard belongs on those classes and not on the module.
+needs_colabdesign = pytest.mark.skipif(
+    importlib.util.find_spec("colabdesign") is None,
+    reason="colabdesign is not installed",
+)
 
+# No PyRosetta guard. This suite used to skip on `importorskip("pyrosetta")`, on the
+# grounds that `src.scoring.motif_fidelity` reached PyRosetta through the `src` package
+# __init__. `src.scoring` resolves its scorers lazily now, so the module imports on a
+# plain interpreter and the skip only hid this coverage from CI -- which is how a motif
+# spec with a gap went on reporting a fabricated RMSD.
 from src.scoring.motif_fidelity import (
     motif_backbone_rmsd,
     parse_motif_spec,
@@ -127,6 +136,39 @@ class TestMotifBackboneRmsd:
         with pytest.raises(ValueError, match="motif needs"):
             motif_backbone_rmsd(design, reference, [19, 20, 21, 22])
 
+    @pytest.mark.parametrize("motif", [[19, 20, 21, 26, 27], [19, 21], [19, 20, 22]])
+    def test_a_gapped_motif_is_refused(self, tmp_path, reference, motif):
+        """The design side compares one contiguous window, so a gap makes it meaningless.
+
+        ``parse_motif_spec`` accepts and documents gapped specs, and nothing refused one
+        here: the scattered reference residues were matched against consecutive design
+        residues, and a design byte-identical to its reference reported an RMSD near
+        7.6 A instead of 0.
+        """
+        design = _write_pdb(
+            tmp_path / "design.pdb",
+            {"A": _target_residues(), "B": _binder_residues(start=17)},
+        )
+        with pytest.raises(ValueError, match="consecutive"):
+            motif_backbone_rmsd(design, reference, motif)
+
+    def test_an_empty_motif_is_refused(self, tmp_path, reference):
+        design = _write_pdb(
+            tmp_path / "design.pdb",
+            {"A": _target_residues(), "B": _binder_residues(start=17)},
+        )
+        with pytest.raises(ValueError, match="empty"):
+            motif_backbone_rmsd(design, reference, [])
+
+    def test_a_consecutive_motif_still_measures(self, tmp_path, reference):
+        """The guard must not refuse the specs that have always worked."""
+        design = _write_pdb(
+            tmp_path / "design.pdb",
+            {"A": _target_residues(), "B": _binder_residues(start=17)},
+        )
+        result = motif_backbone_rmsd(design, reference, [19, 20, 21, 22])
+        assert result["motif_rmsd"] == pytest.approx(0.0, abs=1e-3)
+
 
 class TestParseMotifSpec:
     @pytest.mark.parametrize("spec,expected", [
@@ -140,6 +182,7 @@ class TestParseMotifSpec:
         assert parse_motif_spec(spec) == expected
 
 
+@needs_colabdesign
 class TestFixedPositions:
     """The fix_pos string handed to ProteinMPNN."""
 
@@ -184,6 +227,7 @@ class TestFixedPositions:
         assert opt._fixed_positions("", "") == "A,B"
 
 
+@needs_colabdesign
 class TestDesignChains:
     """The colabdesign `chain` string. The binder must come last."""
 
@@ -214,6 +258,7 @@ class TestDesignChains:
             self._opt(target_chains="A,B")._design_chains("B")
 
 
+@needs_colabdesign
 class TestMotifPositions:
     """_motif_positions converts held binder indices into trajectory-PDB numbering."""
 
@@ -254,6 +299,7 @@ class TestMotifPositions:
         assert self._call("partial", trajectory) == "B3,B7,B10"
 
 
+@needs_colabdesign
 class TestDesignedBinderLength:
     """The length handed downstream must be the one that was built.
 

@@ -74,15 +74,23 @@ D0 = 3.5  # default heavy-atom contact threshold (Angstrom)
 class _FakeAF:
     """Stand-in exposing exactly the attributes add_clash_repulsion_loss touches."""
 
-    def __init__(self, binder_len):
+    def __init__(self, binder_len, target_len):
         self._binder_len = binder_len
+        # Read at registration, to slice the binder x target block. The term used to
+        # build the whole atom-by-atom matrix and mask it with `asym_id`, which needed no
+        # target length -- and cost about 3.5 GB per intermediate on a real target.
+        self._target_len = target_len
         self._callbacks = {"model": {"loss": []}}
         self.opt = {"weights": {}}
 
 
-def _register(binder_len=10, weight=1.0, d0=D0):
-    """Register the loss on a fake model and return (model, loss_fn)."""
-    af = _FakeAF(binder_len)
+def _register(binder_len=10, target_len=1, weight=1.0, d0=D0):
+    """Register the loss on a fake model and return (model, loss_fn).
+
+    ``target_len`` must match the number of chain-A residues the ``_two_chain`` call in
+    the same test builds, because the loss slices on it.
+    """
+    af = _FakeAF(binder_len, target_len)
     add_clash_repulsion_loss(af, weight=weight, d0=d0)
     loss_fn = af._callbacks["model"]["loss"][-1]
     return af, loss_fn
@@ -144,17 +152,18 @@ def test_nonzero_when_overlapping():
     """Overlapping cross-chain atoms (dist < d0) give a positive penalty.
 
     One binder residue, one target residue, CA-CA distance 1.0 A < d0 3.5 A.
-    Hand value: two ordered cross-chain pairs each contribute relu(d0-dist)^2,
-    the 0.5 halves the symmetric double-count, normalised per binder residue.
+    Hand value: the single binder-target pair contributes relu(d0-dist)^2, normalised
+    per binder residue. The number is what the old form gave too -- it summed both
+    ordered pairs and halved them -- so this pins the value across the rewrite.
     """
     binder_len = 1
-    _, loss_fn = _register(binder_len=binder_len)
+    _, loss_fn = _register(binder_len=binder_len, target_len=1)
     inputs, outputs, _ = _two_chain([(0.0, 0.0, 0.0)], [(1.0, 0.0, 0.0)])
     val = _eval(loss_fn, inputs, outputs)
     assert val > 0.0
 
     dist = np.sqrt(1.0 + 1e-4)  # sqrt(d2 + eps)
-    expected = 0.5 * (2.0 * (D0 - dist) ** 2) / binder_len
+    expected = (D0 - dist) ** 2 / binder_len
     assert np.isclose(val, expected, rtol=1e-3)
 
 
@@ -167,9 +176,14 @@ def test_zero_when_well_separated():
 
 
 def test_no_penalty_within_same_chain():
-    """Two clashing atoms on the SAME chain are ignored (cross-chain only)."""
+    """Two clashing atoms on the SAME chain are ignored (cross-chain only).
+
+    Structural now rather than masked: the term slices the binder against the target, so
+    a same-chain pair cannot be formed at all. Both residues are target residues here,
+    so `target_len` is 2 and the binder slice is empty.
+    """
     # Both residues in chain A, overlapping; no chain B.
-    _, loss_fn = _register(binder_len=2)
+    _, loss_fn = _register(binder_len=2, target_len=2)
     inputs, outputs, _ = _two_chain([(0.0, 0.0, 0.0), (0.5, 0.0, 0.0)], [])
     val = _eval(loss_fn, inputs, outputs)
     assert val == 0.0
