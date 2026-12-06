@@ -16,28 +16,15 @@ class _af_inputs:
     params, opt = inputs["params"], inputs["opt"]
     '''get sequence features'''
 
-    # Debug: Check if debug mode is enabled via the opt dictionary
-    # debug_mode = opt.get("debug_logits", False)
-    debug_mode = True
-    if debug_mode:
-      print(f"\n--- _get_seq called ---")
-      print(f"  params['seq'] shape: {params['seq'].shape}")
-      # print(f"  params['seq'] mean: {jnp.mean(params['seq']):.6f}")
-      print(f"  Protocol: {self.protocol}")
-
+    # This function used to carry a debug block of fourteen prints behind a hardcoded
+    # `debug_mode = True`, with the `opt.get("debug_logits", False)` that was meant to
+    # control it commented out. _get_seq runs inside the traced loss, so the prints fired
+    # on every trace and recompile of every trajectory, and `debug_logits: false` could
+    # not switch them off because nothing read it.
     seq = soft_seq(params["seq"], inputs["bias"], opt, key, num_seq=self._num,
                    shuffle_first=self._args["shuffle_first"])
 
-    if debug_mode:
-      print(f"  After soft_seq:")
-      print(f"    seq['pseudo'] shape: {seq['pseudo'].shape}")
-      # print(f"    seq['pseudo'] mean: {jnp.mean(seq['pseudo']):.6f}")
-
     seq = self._fix_pos(seq)
-
-    if debug_mode:
-      print(f"  After _fix_pos:")
-      # print(f"    seq['pseudo'] mean: {jnp.mean(seq['pseudo']):.6f}")
 
     aux.update({"seq":seq, "seq_pseudo":seq["pseudo"]})
 
@@ -46,29 +33,10 @@ class _af_inputs:
       # concatenate target and binder sequence
       seq_target = jax.nn.one_hot(inputs["batch"]["aatype"][:self._target_len],self._args["alphabet_size"])
       seq_target = jnp.broadcast_to(seq_target,(self._num, *seq_target.shape))
-
-      if debug_mode:
-        print(f"  Binder/Partial_binder protocol:")
-        print(f"    Target length: {self._target_len}")
-        print(f"    seq_target shape: {seq_target.shape}")
-        print(f"    Binder seq shape before concat: {seq['pseudo'].shape}")
-
       seq = jax.tree_util.tree_map(lambda x:jnp.concatenate([seq_target,x],1), seq)
-
-      if debug_mode:
-        print(f"    Combined seq shape after concat: {seq['pseudo'].shape}")
 
     if self.protocol in ["fixbb","hallucination","partial"] and self._args["copies"] > 1:
       seq = jax.tree_util.tree_map(lambda x:expand_copies(x, self._args["copies"], self._args["block_diag"]), seq)
-
-      if debug_mode:
-        print(f"  After expand_copies:")
-        print(f"    seq['pseudo'] shape: {seq['pseudo'].shape}")
-
-    if debug_mode:
-      print(f"  Final seq['pseudo'] shape: {seq['pseudo'].shape}")
-      # print(f"  Final seq['pseudo'] mean: {jnp.mean(seq['pseudo']):.6f}")
-      print(f"--- _get_seq done ---\n")
 
     return seq
 

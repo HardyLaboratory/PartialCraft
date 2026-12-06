@@ -11,6 +11,37 @@ from ..utils.dataframe_manager import DataFrameManager, _exclusive
 class FilterEngine:
     """Applies filters to designs and manages acceptance/rejection"""
 
+    #: The only keys a filter entry may carry. Both reads below are forgiving by
+    #: necessity -- a null threshold is how a shipped set switches a filter off, and
+    #: ``higher`` defaults to True -- so a misspelt key is indistinguishable from an
+    #: absent one at read time. ``treshold`` skips the filter entirely; ``hihger``
+    #: leaves a lower-is-better gate reading higher-is-better. Neither shows up in the
+    #: output tables, so the spelling has to be checked before the run starts.
+    _FILTER_KEYS = frozenset({"threshold", "higher"})
+
+    #: A model-specific filter key is its column behind one of these.
+    _MODEL_PREFIXES = ('Average_', '1_', '2_', '3_', '4_', '5_')
+
+    #: Columns the PyRosetta-free scorer does not compute. It substitutes fixed values --
+    #: see the block at ``functions/pr_alternative_utils.py:577``, whose own comment says
+    #: they are "chosen to pass active filters" -- and writes them to the design table
+    #: looking measured. A threshold on one of these decides nothing.
+    _FREE_PLACEHOLDER_COLUMNS = frozenset({
+        "Binder_Energy_Score",
+        "dG",
+        "dG/dSASA",
+        "n_InterfaceHbonds",
+        "n_InterfaceUnsatHbonds",
+        "InterfaceHbondsPercentage",
+        "InterfaceUnsatHbondsPercentage",
+    })
+
+    #: Computed by both engines, but from different quantities. PyRosetta counts greasy
+    #: surface residues over surface residues; the free path sums greasy *area* over the
+    #: binder's whole surface area, buried residues included. The shipped thresholds were
+    #: calibrated on the first, so the same structure lands either side of 0.35.
+    _FREE_DIVERGENT_COLUMNS = frozenset({"Surface_Hydrophobicity"})
+
     def __init__(self, filter_settings, failure_csv: str):
         """
         Initialize filter engine
@@ -22,7 +53,11 @@ class FilterEngine:
         self.filter_settings = filter_settings
         self.failure_csv = failure_csv
 
-    def validate_filter_labels(self, design_labels: list[str]) -> None:
+    def validate_filter_labels(
+        self,
+        design_labels: list[str],
+        use_pyrosetta: bool = True
+    ) -> None:
         """Reject filter keys that name no column of the design table.
 
         ``check_filters`` reads each value with ``mpnn_dict.get(label)``, so a key that
@@ -49,6 +84,90 @@ class FilterEngine:
             raise ValueError(
                 f"{len(unknown)} filter(s) name no column of the design table and would "
                 f"never be applied: {', '.join(sorted(unknown))}"
+            )
+
+        self._validate_filter_keys()
+
+        if not use_pyrosetta:
+            self._validate_filters_the_free_scorer_can_answer()
+
+    @classmethod
+    def _base_column(cls, label: str) -> str:
+        """``label`` without its per-model prefix."""
+        for prefix in cls._MODEL_PREFIXES:
+            if label.startswith(prefix):
+                return label.split('_', 1)[1]
+        return label
+
+    def _validate_filters_the_free_scorer_can_answer(self) -> None:
+        """Reject a threshold the PyRosetta-free scorer cannot honestly answer.
+
+        Called only when ``use_pyrosetta`` is false. Raises rather than warns: a warning
+        on a campaign that runs for days is read by nobody, and the failure it describes
+        is silent in every output file.
+
+        Raises:
+            ValueError: naming each gated column and why the free path cannot answer it.
+        """
+        reasons: dict[str, str] = {}
+
+        for label, conditions in self.filter_settings.filters.items():
+            if self._is_interface_aa_filter(label) or not isinstance(conditions, dict):
+                continue
+            if conditions.get("threshold") is None:
+                continue
+
+            column = self._base_column(label)
+            if column in self._FREE_PLACEHOLDER_COLUMNS:
+                reasons[column] = ("not measured without PyRosetta; a fixed value chosen "
+                                   "to pass it is recorded instead")
+            elif column in self._FREE_DIVERGENT_COLUMNS:
+                reasons[column] = ("measured from a different quantity than this "
+                                   "threshold was calibrated on")
+
+        if reasons:
+            listed = '; '.join(f"{col} ({why})" for col, why in sorted(reasons.items()))
+            raise ValueError(
+                f"{len(reasons)} filter column(s) cannot be applied without PyRosetta: "
+                f"{listed}. Set those thresholds to null, or choose a filter set fitted "
+                f"for the free scorer, or drop --no-pyrosetta."
+            )
+
+    def _validate_filter_keys(self) -> None:
+        """Reject a filter entry whose inner keys are not ``threshold`` and ``higher``.
+
+        Raises:
+            ValueError: naming every offending entry and the keys it carries.
+        """
+        bad: list[str] = []
+
+        for label, conditions in self.filter_settings.filters.items():
+            # An InterfaceAAs filter is keyed by amino acid, and each of those holds a
+            # threshold entry of its own; every other filter is one entry.
+            if self._is_interface_aa_filter(label):
+                entries = [(f"{label}.{aa}", entry) for aa, entry in conditions.items()]
+            else:
+                entries = [(label, conditions)]
+
+            for where, entry in entries:
+                if not isinstance(entry, dict):
+                    bad.append(f"{where} is {type(entry).__name__}, not an object")
+                    continue
+                misspelt = set(entry) - self._FILTER_KEYS
+                if misspelt:
+                    bad.append(f"{where} has unknown key(s): {', '.join(sorted(misspelt))}")
+                # A string "false" is truthy, so a quoted bool inverts the comparison
+                # just as a misspelt key does.
+                if "higher" in entry and not isinstance(entry["higher"], bool):
+                    bad.append(
+                        f"{where} has higher={entry['higher']!r}, which is not true or false"
+                    )
+
+        if bad:
+            raise ValueError(
+                f"{len(bad)} filter entry/entries would not be applied as written. A "
+                f"filter takes only 'threshold' and 'higher': "
+                f"{'; '.join(sorted(bad))}"
             )
 
     def check_filters(
@@ -167,20 +286,11 @@ class FilterEngine:
         # increments, and because to_csv truncates before it writes, a
         # concurrent reader raises pandas.errors.EmptyDataError. A lock only one
         # of two writers takes protects nothing.
-        special_prefixes = ('Average_', '1_', '2_', '3_', '4_', '5_')
         increments: dict[str, int] = {}
 
         for column in filter_conditions:
-            base_column = column
-
-            # Strip model-specific prefix to get base column name
-            for prefix in special_prefixes:
-                if column.startswith(prefix):
-                    base_column = column.split('_', 1)[1]
-                    break
-
             # Only count each base column once per design
-            increments.setdefault(base_column, 1)
+            increments.setdefault(self._base_column(column), 1)
 
         if increments:
             DataFrameManager.update_failures(self.failure_csv, increments)

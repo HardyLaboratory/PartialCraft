@@ -76,6 +76,16 @@ FileManager = fm_mod.FileManager
 val_mod = _load("_ref_validators", "src/utils/validators.py")
 SystemValidator = val_mod.SystemValidator
 
+# Drop the parent stubs now the path-loads above are done. They exist only to resolve the
+# relative imports inside those files; left in sys.modules they shadow the real packages
+# for the rest of the session, and the next suite to do `from src.design.binder_designer
+# import ...` fails with "cannot import name 'FilterEngine' from 'src.scoring' (unknown
+# location)". Which suites that broke depended purely on collection order, so it stayed
+# hidden while the affected ones were skipping for want of PyRosetta. Everything this
+# file uses is already bound above.
+for _pkg in ("src", "src.utils", "src.scoring"):
+    sys.modules.pop(_pkg, None)
+
 
 def _filter_engine(filters_dict, failure_csv="unused.csv"):
     """Build a FilterEngine with a minimal filter_settings stand-in."""

@@ -1,6 +1,7 @@
 """Main BindCraft orchestrator - coordinates the complete pipeline"""
 
 import copy
+import csv
 import fcntl
 import gc
 import os
@@ -114,6 +115,9 @@ class BinderDesigner:
 
         # Counters
         self.trajectory_n = 1
+        # How many of this slice's seeds earlier attempts of this task already used. Set
+        # in _initialize_pipeline; see _resume_seed_rotation.
+        self._seed_rotation_offset = 0
         self.accepted_designs = 0
         self.script_start_time = None
         # Trajectories that raised during metrics/scoring/MPNN since the last one that
@@ -256,6 +260,12 @@ class BinderDesigner:
         # see check_helper_binaries.
         SystemValidator.check_helper_binaries(self.settings.advanced)
 
+        # Pick up the seed rotation where an earlier attempt of this task left off.
+        self._seed_rotation_offset = self._resume_seed_rotation()
+        if self._seed_rotation_offset:
+            print(f"Warm start: resuming the seed rotation after "
+                  f"{self._seed_rotation_offset} seed(s) already used by this slice")
+
         print(f"Running binder design for target {self.settings.target.binder_name}")
         print(f"Design settings used: {self.settings.advanced.design_algorithm}")
 
@@ -267,7 +277,9 @@ class BinderDesigner:
 
         # Initialize filter engine
         self.filter_engine = FilterEngine(self.settings.filters, self.failure_csv)
-        self.filter_engine.validate_filter_labels(self.design_labels)
+        self.filter_engine.validate_filter_labels(
+            self.design_labels, self.settings.advanced.use_pyrosetta
+        )
 
         if self.settings.advanced.use_pyrosetta:
             # Initialize PyRosetta
@@ -307,13 +319,19 @@ class BinderDesigner:
         A trajectory is named ``{binder_name}_l{length}_s{seed}``, and the loop returns
         immediately when that name already exists on disk. ``BINDCRAFT_FIXED_SEED`` pins
         the seed for the whole run, so the binder length is the only thing left to tell two
-        trajectories apart. With one possible length the first trajectory finishes and
-        every iteration after it draws the same name and returns at once.
+        trajectories apart -- and a run has finitely many possible lengths. Once one
+        trajectory exists per length, every iteration draws a name it already has and
+        returns at once.
 
         That only matters when nothing can end the run. ``check_n_trajectories`` counts PDB
         files, which stop growing, and the accepted count stops growing too, so with no
         trajectory limit the loop spins at 100% of a core, holding the GPU, until walltime
         -- and still exits 0.
+
+        The number of possible lengths changes only how long the spin takes to set in, so
+        this asks for a trajectory limit rather than counting lengths. An earlier version
+        counted them and returned when more than one was possible, which left the spin
+        reachable with any range of lengths.
 
         A pinned seed with a limit is a different thing and a supported one:
         ``experiments/gen_equiv`` compares two engines on a single trajectory with
@@ -327,94 +345,36 @@ class BinderDesigner:
         if not os.environ.get("BINDCRAFT_FIXED_SEED"):
             return
 
-        # False and None both mean "no limit"; see check_n_trajectories.
-        if self.settings.advanced.max_trajectories not in (False, None):
+        if not SystemValidator.trajectory_limit_is_unset(
+            self.settings.advanced.max_trajectories
+        ):
             return
-
-        if self.binding_mode != 'binder':
-            # These modes rebuild the input chain, so they ignore `lengths` and any warm
-            # start alike. Reading `lengths` here is what let this guard wave through a
-            # run that could only ever produce one name.
-            if self._layout_is_drawn_per_trajectory():
-                # A drawn region layout builds a different length, and so a different
-                # name, from one trajectory to the next.
-                return
-            # The adjustments need no resolving: the branch above established that every
-            # entry is already an integer.
-            lengths = [self._derived_binder_length(
-                getattr(self.settings.target, 'length_adjustments', None),
-                getattr(self.settings.target, 'terminal_extensions', None),
-                getattr(self.settings.target, 'region_lengths', None),
-            )]
-        elif self.seed_pool is not None:
-            # A seeded trajectory takes its length from the seed sequence.
-            lengths = sorted({len(sequence) for sequence in self.seed_pool.seqs})
-        else:
-            lengths = list(range(min(self.settings.target.lengths),
-                                 max(self.settings.target.lengths) + 1))
-        if len(lengths) > 1:
-            return
-
-        if self.seed_pool is not None:
-            remedy = "add a seed sequence of a different length, "
-        elif self.binding_mode == 'binder':
-            remedy = "widen `lengths`, "
-        else:
-            # `lengths` is not read in the derived-length modes, so widening it would
-            # change nothing. Only the seed or a trajectory limit can help.
-            remedy = ""
 
         raise ValueError(
-            "BINDCRAFT_FIXED_SEED pins every trajectory of this run to one seed, only one "
-            f"binder length is possible ({lengths[0]}), and max_trajectories sets no "
-            "limit. Every trajectory would therefore carry the same name: the first would "
-            "run and the design loop would then spin on a held GPU until walltime, "
-            f"designing nothing and still exiting 0. Set max_trajectories, {remedy}or "
+            "BINDCRAFT_FIXED_SEED pins every trajectory of this run to one seed, and "
+            "max_trajectories sets no limit. The seed is half of a trajectory's name, so "
+            "only the binder length is left to tell two apart and a run has finitely many "
+            "lengths. Once one trajectory exists per length, every iteration draws a name "
+            "it already has and returns at once: the design loop spins on a held GPU until "
+            "walltime, designing nothing, and still exits 0. Set max_trajectories, or "
             "unset BINDCRAFT_FIXED_SEED and set `run_seed` instead, which makes a run "
             "reproducible without making its trajectories identical."
         )
 
-    def _layout_is_drawn_per_trajectory(self) -> bool:
-        """Whether the binder's region layout is drawn fresh for each trajectory.
-
-        A `region_lengths`, `length_adjustments` or `terminal_extensions` entry may be a
-        range -- "5-10" or [5, 10] -- which draws a value per trajectory and so varies the
-        built length. A plain integer does not. Anything that is not an integer counts as
-        drawn, which treats the pointless `"0"` and `region_lengths`' None ("leave this
-        region alone") as if they varied; the cost is one guard that declines to fire,
-        against spelling out the range grammar a second time.
-
-        Every setting that resizes the binder belongs here, because the caller reads a
-        False as "every entry is already an integer" and does the arithmetic itself.
-        """
-        if self.binding_mode != 'partial':
-            return False
-        for key in ('region_lengths', 'length_adjustments', 'terminal_extensions'):
-            for value in getattr(self.settings.target, key, None) or ():
-                if not isinstance(value, (int, np.integer)):
-                    return True
-        return False
-
     def _run_design_loop(self) -> None:
         """Main design loop"""
-        last_state = None
         while True:
             # Check termination conditions
             if self._check_termination_conditions():
                 break
 
-            # Report the loop's own state, but ONLY when it changes. A line per
-            # iteration would make a loop that is spinning without achieving
-            # anything look busy to any watchdog reading the log, which is the
-            # opposite of what is wanted: a stuck loop should be SILENT so that a
-            # quiet log is unambiguous. Printing on change gives observability
-            # while it progresses and silence when it does not.
-            state = (self.trajectory_n, self.accepted_designs)
-            if state != last_state:
-                print(f"Design loop: trajectory {self.trajectory_n}, "
-                      f"accepted {self.accepted_designs}/"
-                      f"{self.settings.target.number_of_final_designs}", flush=True)
-                last_state = state
+            # There was a "print only when the state changes" block here, meant to keep a
+            # spinning loop silent so a quiet log was unambiguous. The state it compared
+            # included `trajectory_n`, which is incremented at the bottom of every
+            # iteration, so it always differed and the line always printed -- a spinning
+            # loop produced millions of lines and looked busy, the exact opposite of the
+            # stated intent. `_run_trajectory_iteration` already announces a trajectory
+            # when one actually starts, which is the signal worth having.
 
             # Run one trajectory iteration. The claim is released on every exit path,
             # including an exception, so a failed trajectory can be retried.
@@ -523,7 +483,8 @@ class BinderDesigner:
         # trajectory it cannot seed would put a length in the name that nothing built.
         seed_sequence = seed_sequence_id = None
         if self.seed_pool is not None and self.binding_mode == 'binder':
-            seed_sequence_id, seed_sequence = self.seed_pool.for_trajectory(self.trajectory_n)
+            seed_sequence_id, seed_sequence = self.seed_pool.for_trajectory(
+                self.trajectory_n + self._seed_rotation_offset)
             length = len(seed_sequence)
 
         # Drawn before the design name, because the name carries the binder's length and
@@ -710,6 +671,34 @@ class BinderDesigner:
         if handle is not None:
             handle.close()
 
+    def _resume_seed_rotation(self) -> int:
+        """How many of this slice's seeds earlier attempts of this task already used.
+
+        Seeds are dealt round-robin on ``trajectory_n``, which restarts at 1 in every
+        process. So a preempted task, requeued, replayed the seeds it had already run and
+        never reached the end of its pool: with 100 seeds and 30 trajectories per
+        attempt, two requeues meant seeds 1-30 ran three times and 61-100 never ran.
+        ``SeedPool`` reasons about parallel slices but not about requeue, and requeue is
+        the documented way to run this pipeline.
+
+        Counted from ``seed_assignments.csv``, which already records one row per seeded
+        trajectory, so no new state is needed. Only rows naming a seed of *this* slice
+        count, so parallel tasks on disjoint slices do not displace each other.
+        """
+        if self.seed_pool is None or not os.path.exists(self.seed_assignments_csv):
+            return 0
+
+        mine = set(self.seed_pool.ids)
+        used = 0
+        with (
+            _exclusive(self.seed_assignments_csv),
+            open(self.seed_assignments_csv, newline='') as f,
+        ):
+            for row in csv.DictReader(f):
+                if row.get("seed_id") in mine:
+                    used += 1
+        return used
+
     def _record_seed_assignment(self, design_name, seed_id, sequence) -> None:
         """Append which seed started this trajectory.
 
@@ -757,6 +746,15 @@ class BinderDesigner:
         # Calculate metrics
         failed = False
         try:
+            # Relaxation belongs inside this block, not above it. An OpenMM subprocess
+            # that exits nonzero, or one trajectory PDB PyRosetta will not parse, used to
+            # raise past _process_trajectory, _run_design_loop and run() alike:
+            # _finalize_pipeline never ran, nothing was ranked, and one awkward structure
+            # ended a task with hours of allocation left. The handler below already
+            # tolerates a single trajectory's failure while still refusing a run of them.
+            with phase_timer.phase("relax_trajectory", self.trajectory_n, design_name):
+                self.scorer.relax_structure(trajectory_pdb, trajectory_relaxed)
+
             trajectory_metrics = self._calculate_trajectory_metrics(
                 trajectory, trajectory_pdb, trajectory_relaxed, binder_chain, length
             )
@@ -1677,20 +1675,20 @@ class BinderDesigner:
             f"{mpnn_design_name}_model{best_model_number}.pdb"
         )
 
-        # Copy to Accepted
-        shutil.copy(best_model_pdb, self.paths["Accepted"])
-
-        # Insert into final CSV
-        final_data = ['', *mpnn_data]
-        DataFrameManager.insert_data(self.final_csv, final_data)
-
-        # Copy associated files
+        # Files first, then the row. Another task counts Accepted/ by filename and ranks
+        # what it finds, so a row that names a design whose files are not there yet is a
+        # design the rerank drops silently. copy_accepted_files makes the copy, which
+        # this method used to duplicate immediately beforehand.
         FileManager.copy_accepted_files(
             design_name,
             best_model_pdb,
             self.paths,
             self.settings.advanced
         )
+
+        # Insert into final CSV
+        final_data = ['', *mpnn_data]
+        DataFrameManager.insert_data(self.final_csv, final_data)
 
     def _reject_design(self, mpnn_design_name: str) -> None:
         """Reject a design - copy to Rejected folder"""

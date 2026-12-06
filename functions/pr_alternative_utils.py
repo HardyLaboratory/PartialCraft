@@ -111,7 +111,8 @@ def _calculate_shape_complementarity(pdb_file_path, binder_chain="B", target_cha
     """
     Calculate shape complementarity using sc-rs CLI when available.
     Looks first for a local binary placed next to this module (e.g., 'functions/sc' or 'functions/sc-rs').
-    Falls back to a conservative placeholder (0.70) if sc-rs is not installed or fails.
+    Returns NaN if sc-rs is not installed or fails, which fails any threshold on the
+    column rather than passing it.
 
     Parameters
     ----------
@@ -154,9 +155,8 @@ def _calculate_shape_complementarity(pdb_file_path, binder_chain="B", target_cha
                 break
 
         if sc_bin is None:
-            # Fallback to placeholder if not found
-            vprint(f"[SC-RS] Binary not found; using placeholder value 0.70 for {basename}")
-            return 0.70
+            print(f"[SC-RS] ERROR: binary not found; SC unavailable for {basename}")
+            return float('nan')
         else:
             vprint(f"[SC-RS] Using binary: {sc_bin}")
 
@@ -171,8 +171,8 @@ def _calculate_shape_complementarity(pdb_file_path, binder_chain="B", target_cha
         )
         stdout = (proc.stdout or '').strip()
         if not stdout:
-            vprint(f"[SC-RS] Empty output; using placeholder 0.70 for {basename}")
-            return 0.70
+            print(f"[SC-RS] ERROR: empty output; SC unavailable for {basename}")
+            return float('nan')
 
         # Parse JSON strictly, else try to extract from mixed output
         try:
@@ -205,9 +205,12 @@ def _calculate_shape_complementarity(pdb_file_path, binder_chain="B", target_cha
     except Exception as e:
         print(f"[SC-RS] WARN: Failed to compute SC for {pdb_file_path}: {e}")
 
-    # Fallback to placeholder to keep pipelines running
-    vprint(f"[SC-RS] Fallback placeholder 0.70 for {os.path.basename(pdb_file_path)}")
-    return 0.70
+    # NaN, not a placeholder: 0.70 cleared every shipped ShapeComplementarity threshold
+    # (0.6 default, 0.55 peptide, 0.5 relaxed), so a broken helper read as a passing
+    # score on every design. check_filters fails NaN in either direction, and NaN
+    # survives the cross-model averaging that None would raise on.
+    print(f"[SC-RS] ERROR: SC unavailable for {os.path.basename(pdb_file_path)}")
+    return float('nan')
 
 ########################################################
 # SASA / Surface hydrophobicity

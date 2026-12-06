@@ -446,7 +446,23 @@ class StructureAnalyzer:
         if not (anti_hotspot_residues or "").strip():
             return 0, 0.0
 
-        chains = [c.strip() for c in target_chains.split(",") if c.strip()]
+        # The binder is never part of its own denominator. `target_chains` is the input
+        # PDB's chain spec, so on a two-chain target it names the same id the design PDB
+        # gives the binder: the loop below then scored chain B against chain B, every
+        # binder residue sat within the cutoff of itself, and all of them entered
+        # `n_interface`. The fraction came out diluted by roughly binder length over
+        # interface size, so a design that bound the avoided epitope screened clean.
+        chains = [
+            c.strip() for c in target_chains.split(",")
+            if c.strip() and c.strip() != binder_chain
+        ]
+        if not chains:
+            raise ValueError(
+                f"anti_hotspot_residues is set, but target_chains {target_chains!r} names "
+                f"no chain other than the binder chain {binder_chain!r}, so there is no "
+                f"target interface to measure against"
+            )
+
         wanted = StructureAnalyzer.parse_residue_spec(
             anti_hotspot_residues, default_chain=chains[0]
         )

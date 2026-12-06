@@ -73,6 +73,18 @@ class TrajectoryCheckpoint:
             print(f"[checkpoint] discarding unreadable {self.path}: {e}")
             self.clear()
             return []
+        # The loss weights are not checkpoint state. `opt` carries opt["weights"], which
+        # _register_loss_terms has already written from this run's advanced settings, so
+        # restoring `opt` wholesale replaced them with whatever the blob was written
+        # under. Two arms of a comparison that share a checkpoint directory -- which a
+        # pinned `run_seed` makes easy, because both produce the same design_name -- then
+        # ran stages two onwards on the first arm's weights. _FORMAT guards a changed
+        # *set* of weight keys, not changed values, so nothing noticed.
+        if "opt" in state and isinstance(state["opt"], dict) and "weights" in state["opt"]:
+            live_weights = getattr(model, "opt", {}).get("weights")
+            if live_weights is not None:
+                state["opt"] = {**state["opt"], "weights": dict(live_weights)}
+
         for attr, value in state.items():
             setattr(model, attr, value)
         model.key = Key(key=jnp.asarray(rng)).get

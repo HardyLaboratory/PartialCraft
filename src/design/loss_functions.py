@@ -291,15 +291,22 @@ def add_interface_metrics(af_model):
     target_len = af_model._target_len
     binder_len = af_model._binder_len
 
+    # stop_gradient on all three. These are monitors: their weight is a fixed 0, and
+    # nothing is meant to be steered by them. But `opt` is a traced jit input, so the
+    # `v * 0.0` that applies the weight cannot be constant-folded, and XLA compiled the
+    # backward pass for each of them on every step -- including two full residue-by-
+    # residue matrices for ipsae_score and a residue-by-residue softmax for
+    # actifptm_score. The values are unchanged; only the gradient work goes away.
     def iptm_score(inputs, outputs):
-        return {"iptm_score": get_ptm(inputs, outputs, interface=True)}
+        return {"iptm_score": jax.lax.stop_gradient(
+            get_ptm(inputs, outputs, interface=True))}
 
     def ipsae_score(inputs, outputs):
-        return {"ipsae_score": compute_ipsae(get_pae(outputs), inputs["asym_id"],
-                                             target_len, binder_len)}
+        return {"ipsae_score": jax.lax.stop_gradient(
+            compute_ipsae(get_pae(outputs), inputs["asym_id"], target_len, binder_len))}
 
     def actifptm_score(inputs, outputs):
-        return {"actifptm_score": get_actifptm(inputs, outputs)}
+        return {"actifptm_score": jax.lax.stop_gradient(get_actifptm(inputs, outputs))}
 
     for fn, key in [(iptm_score, "iptm_score"), (ipsae_score, "ipsae_score"),
                     (actifptm_score, "actifptm_score")]:
@@ -385,22 +392,28 @@ def add_clash_repulsion_loss(af_model, weight=0.0, d0=3.5, eps=1e-4):
 
         penalty(i,j) = relu(d0 - dist_ij) ** 2
 
-        loss = 0.5 * sum_ij penalty(i,j) / n_binder_residues
+        loss = sum_ij penalty(i,j) / n_binder_residues
 
     - Pairs beyond ``d0`` contribute exactly zero (relu), so ``d0`` doubles as the
       near-contact cutoff -- no separate distance cutoff is needed in this dense
       formulation. ``d0 ~ 3.5`` A is a heavy-atom van-der-Waals contact distance.
     - ``dist = sqrt(d2 + eps)`` with a small ``eps`` keeps the gradient finite as
       ``d2 -> 0`` (two atoms exactly superposed), so it never returns NaN/inf.
-    - The 0.5 corrects the double-counting of the symmetric (i,j)/(j,i) sum;
-      dividing by the binder residue count makes the weight roughly size-independent
+    - Dividing by the binder residue count makes the weight roughly size-independent
       (mean squared penetration depth per binder residue).
 
     Heavy atoms come from AF2's atom37 representation (which contains no hydrogens);
     ``final_atom_mask`` (= atom37_atom_exists, a constant 0/1 mask derived from the
     residue types, so gradient-safe) selects the atoms that actually exist. The
-    gradient flows only through ``final_atom_positions``. Cross-chain pairs are
-    selected with ``asym_id`` (same convention the rg / actifptm terms use).
+    gradient flows only through ``final_atom_positions``.
+
+    Only the binder x target block is formed, as ``add_anti_hotspot_penalty`` does. An
+    earlier version flattened the whole complex and built the full atom-by-atom matrix,
+    then masked it to cross-chain pairs with ``asym_id`` -- discarding everything it had
+    just computed. On an 801-residue target that is a 29,637 x 29,637 matrix, about
+    3.5 GB per intermediate before the backward pass, so the term could not run on a
+    realistic target at all. Each cross-chain pair now appears exactly once, which is why
+    there is no longer a 0.5 correcting a symmetric double-count.
 
     Registered ONLY on the partial-hallucination path (see
     ``TrajectoryGenerator.generate_partial_hallucination_trajectory``); de novo and
@@ -416,35 +429,31 @@ def add_clash_repulsion_loss(af_model, weight=0.0, d0=3.5, eps=1e-4):
         d0: Heavy-atom contact threshold in Angstroms below which pairs are penalised.
         eps: Softening constant (A^2) that keeps the sqrt gradient finite at dist->0.
     """
+    target_len = int(af_model._target_len)
+
     def loss_fn(inputs, outputs):
         xyz = outputs["structure_module"]
-        pos = xyz["final_atom_positions"]              # (N, 37, 3)
+        atoms = xyz["final_atom_positions"]            # (N, 37, 3)
         amask = xyz["final_atom_mask"]                 # (N, 37) 0/1, constant
-        asym = inputs["asym_id"]                       # (N,)
-        N = pos.shape[0]
 
-        # flatten residues x atom37 -> atoms
-        X = pos.reshape(N * 37, 3)
-        m = amask.reshape(N * 37)
-        asym_a = jnp.repeat(asym, 37)
+        binder = atoms[target_len:].reshape(-1, 3)
+        binder_mask = amask[target_len:].reshape(-1)
+        target = atoms[:target_len].reshape(-1, 3)
+        target_mask = amask[:target_len].reshape(-1)
 
-        # cross-chain, both-atoms-exist pair mask
-        pair = (asym_a[:, None] != asym_a[None, :]) \
-               * (m[:, None] > 0) * (m[None, :] > 0)
-        pair = pair.astype(X.dtype)
-
-        # pairwise squared distances via Gram matrix (avoids the (Na,Na,3) tensor)
-        sq = jnp.sum(X * X, axis=-1)
-        d2 = sq[:, None] + sq[None, :] - 2.0 * (X @ X.T)
-        d2 = jnp.maximum(d2, 0.0)
-        dist = jnp.sqrt(d2 + eps)
+        # squared distances via Gram matrix (avoids the (Nb,Nt,3) tensor)
+        d2 = (jnp.sum(binder * binder, axis=-1)[:, None]
+              + jnp.sum(target * target, axis=-1)[None, :]
+              - 2.0 * (binder @ target.T))
+        dist = jnp.sqrt(jnp.maximum(d2, 0.0) + eps)
 
         # soft-core repulsion: only pairs closer than d0 contribute
-        penalty = jnp.square(jax.nn.relu(d0 - dist)) * pair
+        pair = (binder_mask[:, None] > 0) * (target_mask[None, :] > 0)
+        penalty = jnp.square(jax.nn.relu(d0 - dist)) * pair.astype(dist.dtype)
 
-        # 0.5 removes symmetric double-count; normalise per binder residue
+        # normalise per binder residue
         norm = jnp.maximum(af_model._binder_len, 1)
-        return {"clash_rep": 0.5 * penalty.sum() / norm}
+        return {"clash_rep": penalty.sum() / norm}
 
     af_model._callbacks["model"]["loss"].append(loss_fn)
     af_model.opt["weights"]["clash_rep"] = weight

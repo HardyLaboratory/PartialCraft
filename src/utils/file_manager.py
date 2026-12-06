@@ -79,6 +79,12 @@ class FileManager:
         folder_basename = os.path.basename(folder_path)
         zip_filename = os.path.join(os.path.dirname(folder_path), folder_basename + '.zip')
 
+        # Nothing is removed until the archive is closed. A zip's central directory is
+        # written at close, so removing each file as it was added meant a walltime kill
+        # mid-loop -- the normal way these jobs end -- left the originals deleted and the
+        # archive without an index. The plots were gone for good.
+        archived: list[str] = []
+
         with zipfile.ZipFile(zip_filename, 'a', zipfile.ZIP_DEFLATED) as zipf:
             for file in os.listdir(folder_path):
                 if file.endswith(extension):
@@ -91,10 +97,38 @@ class FileManager:
                         zipf.write(file_path, arcname=file)
                     except FileNotFoundError:
                         continue
-                    with contextlib.suppress(FileNotFoundError):
-                        os.remove(file_path)
+                    archived.append(file_path)
+
+        for file_path in archived:
+            with contextlib.suppress(FileNotFoundError):
+                os.remove(file_path)
 
         print(f"Files in folder '{folder_path}' have been zipped and removed.")
+
+    @staticmethod
+    def atomic_copy_into(source: str, dest_dir: str) -> str:
+        """Copy ``source`` into ``dest_dir`` so readers never see a partial file.
+
+        A plain ``shutil.copy`` truncates the destination and then fills it, so a reader
+        that lists the directory meanwhile -- ``check_accepted_designs`` counts by
+        filename, and ``rank_designs`` copies what it finds -- can pick up a half-written
+        structure and deliver it as a design. A preempted task leaves that file behind
+        permanently. Writing beside the destination and renaming makes the swap atomic;
+        the temporary name is dot-prefixed, which every lister here skips.
+
+        Returns:
+            Path of the file in ``dest_dir``.
+        """
+        destination = os.path.join(dest_dir, os.path.basename(source))
+        temporary = os.path.join(dest_dir, f".tmp-{os.getpid()}-{os.path.basename(source)}")
+        try:
+            shutil.copyfile(source, temporary)
+            os.replace(temporary, destination)
+        except BaseException:
+            with contextlib.suppress(OSError):
+                os.unlink(temporary)
+            raise
+        return destination
 
     @staticmethod
     def check_trajectory_exists(design_name: str, design_paths) -> bool:
@@ -131,8 +165,10 @@ class FileManager:
             design_paths: DesignPaths object
             advanced_settings: AdvancedSettings object
         """
-        # Copy best model to Accepted folder
-        shutil.copy(best_model_pdb, design_paths["Accepted"])
+        # Copy best model to Accepted folder. This is the only copy of it: _accept_design
+        # used to copy the same source to the same path just before calling here, so the
+        # second write truncated a file that was already on disk and already counted.
+        FileManager.atomic_copy_into(best_model_pdb, design_paths["Accepted"])
 
         # Copy animation if enabled
         if advanced_settings.save_design_animations:

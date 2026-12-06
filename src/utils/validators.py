@@ -136,6 +136,23 @@ class SystemValidator:
         return True
 
     @staticmethod
+    def trajectory_limit_is_unset(max_trajectories) -> bool:
+        """Whether ``max_trajectories`` means "no limit".
+
+        ``False`` is the sentinel every shipped advanced config uses, but the dataclass
+        default is None, so a settings file that simply leaves the key out used to reach
+        ``len(...) >= None`` and raise TypeError on the first loop iteration -- after a
+        GPU was allocated and PyRosetta had started. README.md tells users a settings
+        file only needs the keys it changes, so both are accepted.
+
+        Tested by identity, never with ``in (False, None)``: ``0 == False`` in Python, so
+        an explicit ``max_trajectories: 0`` matched that tuple and read as "no limit" --
+        the opposite of what anyone writing a zero means, and an unbounded run holding a
+        GPU to walltime. A zero is a real limit and stops the run at once.
+        """
+        return max_trajectories is False or max_trajectories is None
+
+    @staticmethod
     def check_n_trajectories(design_paths, max_trajectories) -> bool:
         """
         Check if maximum number of trajectories reached
@@ -169,13 +186,7 @@ class SystemValidator:
                 f for f in entries if f.endswith('.pdb') and not f.startswith('.')
             )
 
-        # `False` is the sentinel every shipped advanced config uses for "no
-        # limit", but the dataclass default is None, so a settings file that
-        # simply leaves the key out used to reach `len(...) >= None` and raise
-        # TypeError on the first loop iteration -- after a GPU was allocated and
-        # PyRosetta had started, and before any trajectory ran. README.md tells
-        # users a settings file only needs the keys it changes, so accept both.
-        if max_trajectories in (False, None):
+        if SystemValidator.trajectory_limit_is_unset(max_trajectories):
             return False
 
         if len(n_trajectories) >= max_trajectories:
@@ -309,6 +320,24 @@ class SystemValidator:
 
                         rank += 1
                         break
+
+            # Accepted/ is counted by filename to decide the run is finished, but a row
+            # is only emitted for an accepted PDB whose Design appears in mpnn_csv. Lose
+            # a row, or leave an accepted PDB from an earlier campaign in the folder, and
+            # that design vanishes from final_design_stats.csv and Accepted/Ranked while
+            # "Target number of designs reached!" still prints. Say so instead.
+            known_designs = set(design_df['Design'])
+            unranked = sorted(
+                binder for binder in accepted_binders
+                if binder.rsplit('_model', 1)[0] not in known_designs
+            )
+            if unranked:
+                print(
+                    f"WARNING: {len(unranked)} file(s) in Accepted/ have no row in "
+                    f"{os.path.basename(mpnn_csv)}, so they are counted towards the "
+                    f"target but are absent from the ranking and from "
+                    f"{os.path.basename(final_csv)}: {', '.join(unranked)}"
+                )
 
             final_df = pd.DataFrame(rows, columns=final_labels)
 

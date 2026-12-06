@@ -24,6 +24,7 @@ import csv
 import os
 import sys
 from collections.abc import Sequence
+from itertools import pairwise
 
 import numpy as np
 from Bio.PDB import PDBParser, Superimposer
@@ -85,9 +86,26 @@ def motif_backbone_rmsd(
         n_atoms — backbone atoms compared.
 
     Raises:
-        ValueError: if a chain is missing, the motif is incomplete in the reference, or
-            the design binder is shorter than the motif.
+        ValueError: if the motif is not a consecutive run of residues, a chain is
+            missing, the motif is incomplete in the reference, or the design binder is
+            shorter than the motif.
     """
+    # The design side below takes one contiguous window, binder[offset:offset + window].
+    # A gapped motif would therefore match scattered reference residues against
+    # consecutive design residues and report a distance that means nothing -- a design
+    # identical to its reference scored about 7.6 A. parse_motif_spec accepts and
+    # documents gapped specs, so the refusal has to live here.
+    numbers = list(motif_residues)
+    if not numbers:
+        raise ValueError("motif_residues is empty")
+    breaks = [a for a, b in pairwise(numbers) if b != a + 1]
+    if breaks:
+        raise ValueError(
+            f"motif_residues must be one consecutive run, got {numbers}: this comparison "
+            f"uses a single contiguous window of the design. Break(s) after residue(s) "
+            f"{', '.join(str(n) for n in breaks)}. Measure each segment separately."
+        )
+
     parser = PDBParser(QUIET=True)
     design = parser.get_structure("design", design_pdb)[0]
     reference = parser.get_structure("reference", reference_pdb)[0]

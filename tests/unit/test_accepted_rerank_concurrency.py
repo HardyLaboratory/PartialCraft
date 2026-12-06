@@ -24,10 +24,11 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from src.utils import SystemValidator
+from src.utils import DataFrameManager, SystemValidator
 
 WORKERS = 4
 DESIGNS = 6
+LATE_DESIGNS = 3
 DESIGN_LABELS = ["Design", "Average_i_pTM"]
 FINAL_LABELS = ["Rank", *DESIGN_LABELS]
 
@@ -73,6 +74,22 @@ def _rerank(design_paths, mpnn_csv, final_csv, repeats):
             design_paths, mpnn_csv, FINAL_LABELS, final_csv,
             _Advanced(), _Target(), DESIGN_LABELS,
         )
+
+
+def _accept_more(design_paths, mpnn_csv, final_csv):
+    """Accept further designs while the re-rankers run, as _accept_design does.
+
+    Files first, then the stats row, then the final row -- the order the design loop
+    uses, so a re-ranker that lists Accepted/ always finds the PDB behind a row.
+    """
+    for n in range(DESIGNS, DESIGNS + LATE_DESIGNS):
+        name = f"binder_l60_s{n}"
+        (Path(design_paths["Accepted"]) / f"{name}_model1.pdb").write_text(
+            f"ATOM      1  N   MET A   1       {n}.000   0.000   0.000\nEND\n"
+        )
+        DataFrameManager.insert_row(
+            mpnn_csv, {"Design": name, "Average_i_pTM": 0.9 - n * 0.01})
+        DataFrameManager.insert_data(final_csv, ["", name, 0.9 - n * 0.01])
 
 
 @pytest.fixture(name="fork")
@@ -122,6 +139,53 @@ def test_the_final_csv_is_never_left_truncated(fork, tmp_path):
             worker.join()
 
     assert not errors, f"reader saw a partially written file: {errors[:3]}"
+
+
+def test_no_accepted_design_is_lost_to_a_concurrent_rerank(fork, tmp_path):
+    """A design accepted while others re-rank must still reach the final table.
+
+    This is the third failure the docstring above names, and nothing tested it: every
+    worker only re-ranked, so no row was ever appended during a ``_write_atomic`` and the
+    suite would have passed with the write moved back outside the lock.
+
+    The invariant is not "an appended row survives" -- ``final_design_stats.csv`` is
+    derived, and the re-rank deliberately rebuilds the whole of it from
+    ``mpnn_design_stats.csv`` and ``Accepted/``. It is that no *accepted design* goes
+    missing: every PDB in ``Accepted/`` ends up with exactly one ranked row. A re-rank
+    that read a half-written stats file, or lost an append to it, breaks that.
+    """
+    design_paths, mpnn_csv, final_csv = _layout(tmp_path)
+
+    workers = [
+        fork.Process(target=_rerank, args=(design_paths, mpnn_csv, final_csv, 8))
+        for _ in range(WORKERS - 1)
+    ]
+    workers.append(
+        fork.Process(target=_accept_more, args=(design_paths, mpnn_csv, final_csv)))
+    for worker in workers:
+        worker.start()
+    for worker in workers:
+        worker.join()
+
+    assert [w.exitcode for w in workers] == [0] * len(workers)
+
+    # One last serial re-rank, so the assertion does not race the final append.
+    SystemValidator.check_accepted_designs(
+        design_paths, mpnn_csv, FINAL_LABELS, final_csv,
+        _Advanced(), _Target(), DESIGN_LABELS,
+    )
+
+    accepted = {
+        name.rsplit("_model", 1)[0]
+        for name in os.listdir(design_paths["Accepted"])
+        if name.endswith(".pdb")
+    }
+    assert len(accepted) == DESIGNS + LATE_DESIGNS
+
+    final = pd.read_csv(final_csv)
+    assert sorted(final["Design"]) == sorted(accepted), (
+        "every accepted design must appear exactly once in the final table")
+    assert list(final["Rank"]) == list(range(1, len(accepted) + 1))
 
 
 def test_the_rerank_still_produces_the_right_ranking(tmp_path):

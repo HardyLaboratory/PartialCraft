@@ -249,8 +249,33 @@ class DataFrameManager:
                     f"column needs a value appended at the same index. "
                     f"Columns: {header[:3]}...{header[-3:]}"
                 )
-            df = pd.DataFrame([data_array])
-            df.to_csv(csv_file, mode='a', header=False, index=False)
+            DataFrameManager._append_row(csv_file, data_array)
+
+    @staticmethod
+    def _append_row(csv_file: str, values: list[Any]) -> None:
+        """Append one row durably, as a single atomic write.
+
+        pandas formats the line, so the bytes are exactly what ``to_csv(mode='a')``
+        produced -- but pandas opens its own buffered handle and never fsyncs, and the
+        flush lands at close. Inside the caller's lock that is safe between processes on
+        one node. It is not safe when the lock is not: on Lustre mounted ``localflock``,
+        or NFS without a working lock manager, ``_exclusive`` succeeds node-locally and
+        warns about nothing, so two tasks on different nodes appended at the same cached
+        end-of-file and one row replaced the other. The design's PDB still reached
+        ``Accepted/``, so it counted towards the target while being impossible to rank.
+
+        ``O_APPEND`` moves the offset to end-of-file as part of the write, so a
+        concurrent writer cannot land on the same bytes, and the fsync means a walltime
+        kill cannot lose a row the caller was told had been written. Same shape as
+        ``phase_timer.record``.
+        """
+        line = pd.DataFrame([values]).to_csv(header=False, index=False)
+        fd = os.open(csv_file, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o644)
+        try:
+            os.write(fd, line.encode())
+            os.fsync(fd)
+        finally:
+            os.close(fd)
 
     @staticmethod
     def _read_header(csv_file: str) -> list[str] | None:
@@ -287,8 +312,7 @@ class DataFrameManager:
                     f"{os.path.basename(csv_file)}: row does not match the columns. "
                     f"missing={missing} unexpected={unexpected}"
                 )
-            df = pd.DataFrame([[row[c] for c in header]])
-            df.to_csv(csv_file, mode='a', header=False, index=False)
+            DataFrameManager._append_row(csv_file, [row[c] for c in header])
 
     @staticmethod
     def generate_filter_pass_csv(failure_csv: str, filter_json_path: str) -> None:
