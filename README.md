@@ -1,20 +1,15 @@
 # PartialCraft
 
 A protein binder design tool, built from [BindCraft](https://github.com/martinpacesa/BindCraft) (Pacesa et al.) and [ColabDesign](https://github.com/sokrypton/ColabDesign).
-We built PartialCraft as we were avid users of BindCraft, and impressed by the empirical success of the tool. If you use PartialCraft, please cite BindCraft too.
+We built PartialCraft as we were avid users of BindCraft, and impressed by the empirical success of the tool. If you use PartialCraft, cite BindCraft too.
 PartialCraft is refactor of BindCraft which is intended to enable use of the same AF2 backpropagation -> MPNN -> Rosetta *de novo* design while introducing a class based architecture and some speed improvements and utilisation of NudgeMPNN (https://github.com/HardyLaboratory/NudgeMPNN).
 
 However, PartialCraft also enables the hallucination based motif-scaffolding, redesign of an interface, or hallucination of a whole binder chain.
 
-BindCraft starts every binder from a random sequence. PartialCraft can start from a binder you already have: hold part of it fixed and rebuild the rest, or redesign the whole of it against the same target. It adds the loss terms those modes need, and a loss term here is a function you register rather than an edit to the design loop.
-
-<img src="img/partial_pipeline.png" height="600">
-
+<p align="center"><img src="img/partial_pipeline.png" height="600"></p>
 
 The pipeline itself is BindCraft's: AlphaFold2 hallucination designs a backbone against a target, ProteinMPNN writes a sequence for it, AlphaFold2 predicts the result, and an interface scorer evaluates it. **Read the [BindCraft wiki](https://github.com/martinpacesa/BindCraft/wiki/De-novo-binder-design-with-BindCraft)
 for how that works and how to choose a target.** We also use [nudgeMPNN](https://github.com/HardyLaboratory/NudgeMPNN) to bias the sequence towards the biochemical properties you ask for.
-
-Everything this fork adds is off by default. With the shipped advanced settings and a de novo target file, a run does what BindCraft does, and reuses its compiled AlphaFold2 graphs instead of rebuilding them for every trajectory.
 
 📖 **[Full documentation](https://HardyLaboratory.github.io/PartialCraft/)**
 
@@ -242,14 +237,12 @@ which is what makes a preempted job safe to requeue.
 
 ### Relationship to upstream BindCraft <a name="upstream"></a>
 
-This is a fork, not a rewrite. `bindcraft.py` and `functions/` are BindCraft's original
-implementation, kept unchanged so a run on that entry point reproduces upstream, and
-`tests/unit/test_refactor_parity.py` compares the two implementations function by function
-and fails on a shared function that has neither a parity test nor a recorded reason for not
+We built PartialCraft from BindCraft. We kept the same *de novo* design capacity, but rewrote the code to make it easier to read, maintain and edit (to add new functionality).
+We kept `bindcraft.py` and `functions/`, which are BindCraft's original
+implementation. `tests/unit/test_refactor_parity.py` compares the old and new implementations function by function and fails on a shared function that has neither a parity test nor a recorded reason for not
 having one.
 
-Changes that would belong upstream are not being carried there: this fork exists to try
-things BindCraft does not do. For the pipeline, the target-selection advice and the
+For the pipeline, the target-selection advice and the
 troubleshooting, use
 [upstream's wiki](https://github.com/martinpacesa/BindCraft/wiki/De-novo-binder-design-with-BindCraft).
 
