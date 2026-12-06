@@ -1,10 +1,8 @@
 # Overview
 
-mod-bindcraft designs protein binders. It is a fork of
+PartialCraft designs protein binders. It is a fork of
 [BindCraft](https://github.com/martinpacesa/BindCraft) (Pacesa et al.,
-[Nature 646, 483-492](https://doi.org/10.1038/s41586-025-09429-6)) that adds two things:
-design modes that start from an existing binder rather than from nothing, and a set of
-loss terms that let a caller state a property of the design beyond "it binds".
+[Nature 646, 483-492](https://doi.org/10.1038/s41586-025-09429-6)) which adds new functionality, such as improved speed, utilisation of NudgeMPNN, partial design, and new loss functions.
 
 ## What a run does
 

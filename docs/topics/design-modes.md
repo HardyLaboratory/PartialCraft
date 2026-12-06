@@ -14,19 +14,24 @@ Requires: `starting_pdb`, `chains`, `lengths`.
 The binder starts from an existing chain in `starting_pdb`. The residue ranges named in
 `positions` are held at their input coordinates and everything else is rebuilt.
 
-Requires: `binder_chain`, and in practice `positions`, `loops` and `order`, each of which
-falls back to a default when omitted.
+Requires: `binder_chain` and `positions`. A trajectory with no fixed positions raises
+rather than rebuilding the whole binder.
 
 | Key | Meaning |
 |---|---|
 | `binder_chain` | The chain in `starting_pdb` that is the existing binder. |
 | `positions` | Comma-separated residue ranges held fixed, in the input PDB's numbering. |
-| `loops` | Residues connecting each consecutive pair of fixed segments. One fewer entry than there are segments. |
-| `order` | The order the segments are connected in. `[0, 1, 2, ...]` is sequential. |
-| `length_adjustments` | Per variable region, how many residues to add or remove. Entries may be ranges. |
+| `length_adjustments` | How the loop lengths are set: per variable region, how many residues to add or remove. Entries may be ranges. |
 | `terminal_extensions` | `[N_terminal, C_terminal]` new residues added beyond the first and last fixed segment. Entries may be ranges. |
 | `mask_rebuilt_region` | Drop the input coordinates over the rebuilt positions, so the design is not templated on what was there. |
 | `target_crop_pos`, `target_crop_radius` | Remove distal target residues from the model. |
+
+The loops are whatever `positions` leaves out, so no key lists them and none needs to.
+`length_adjustments` is how their lengths are set.
+
+The binder's length follows from all of this rather than being asked for, so `lengths` is
+not read. The loop works the length out before the trajectory starts and names the
+trajectory with it.
 
 **The motif is the sequence.** A segment named in `positions` keeps its exact input
 sequence. Backbone RMSD to the input is descriptive; it is not what "the motif was
@@ -45,7 +50,11 @@ Three loss terms exist only on this path: `use_clash_repulsion_loss`,
 The whole of an existing binder is redesigned against the target, with its fold as the
 starting point rather than its sequence.
 
-Requires: `binder_chain`, `positions`.
+Requires: `binder_chain`. This protocol cannot hold residues, so setting `positions` is
+refused rather than ignored — use `partial` to keep named segments.
+
+Like `partial`, it takes the binder length from `binder_chain` in the starting PDB and
+does not read `lengths`.
 
 A `design_mode` outside `binder`, `partial` and `binder_redesign` raises when the target
 settings are loaded, rather than falling through to de novo design.

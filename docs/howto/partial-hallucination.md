@@ -33,17 +33,15 @@ otherwise.
 The segments named here keep their exact input sequence. That is what "the motif was
 retained" means; backbone RMSD to the input is descriptive and does not establish it.
 
-`loops` has one fewer entry than there are segments. `order` is `[0, 1, ..., n-1]` unless
-you are building a permuted topology.
-
 ## 4. Decide whether the binder grows
 
-`length_adjustments` changes the variable regions between segments.
+`length_adjustments` sizes the loops between segments, one entry per region.
 `terminal_extensions` adds residues beyond the first and last segment. Both accept a range
 string to draw a value per trajectory.
 
 The binder the trajectory builds is then longer than the input chain, and the pipeline
-carries the built length forward. The `lengths` key still describes the input.
+carries that length forward. Nothing asks you for it: `lengths` belongs to de novo design
+and this mode ignores it.
 
 ## 5. Decide whether to crop the target
 
