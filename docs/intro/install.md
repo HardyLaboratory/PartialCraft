@@ -18,7 +18,7 @@ binaries the scoring stage runs.
 ## Install
 
 ```bash
-git clone https://github.com/ben-silke/mod-bindcraft [install_folder]
+git clone https://github.com/HardyLaboratory/mod-bindcraft [install_folder]
 cd [install_folder]
 bash install_bindcraft.sh --cuda '12.4' --pkg_manager 'conda'
 ```

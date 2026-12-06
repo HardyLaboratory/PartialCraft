@@ -50,10 +50,24 @@ class SystemValidator:
             ValueError: naming the binary, the setting that points at it and what the
                 loader could not find.
         """
-        for name, path, setting in (
-            ("DAlphaBall.gcc", advanced_settings.dalphaball_path, "dalphaball_path"),
-            ("dssp", advanced_settings.dssp_path, "dssp_path"),
-        ):
+        # Which binaries get exec'd depends on the scoring engine. PyRosetta mode execs
+        # DAlphaBall.gcc and dssp. Free mode never calls packstat, so DAlphaBall is
+        # unused, but it execs sc and FASPR, and a missing sc is worse than a crash: the
+        # substitute returns the constant 0.70, above the default ShapeComplementarity
+        # threshold, so every design passes a filter nothing measured.
+        checks = [("dssp", advanced_settings.dssp_path, "dssp_path")]
+        if getattr(advanced_settings, "use_pyrosetta", True):
+            checks.insert(0, ("DAlphaBall.gcc", advanced_settings.dalphaball_path,
+                              "dalphaball_path"))
+        else:
+            functions_dir = os.path.dirname(advanced_settings.dssp_path or "") or \
+                os.path.join(os.path.dirname(os.path.dirname(
+                    os.path.dirname(os.path.abspath(__file__)))), "functions")
+            for binary in ("sc", "FASPR"):
+                checks.append((binary, os.path.join(functions_dir, binary),
+                               "the PyRosetta-free scoring binaries"))
+
+        for name, path, setting in checks:
             if not path:
                 continue
 

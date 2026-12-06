@@ -3,30 +3,56 @@
 ####################################
 ### Import dependencies
 import os
-import pyrosetta as pr
-from pyrosetta.rosetta.core.kinematics import MoveMap
-from pyrosetta.rosetta.core.select.residue_selector import ChainSelector
-from pyrosetta.rosetta.protocols.simple_moves import AlignChainMover
-from pyrosetta.rosetta.protocols.analysis import InterfaceAnalyzerMover
-try:
-    from pyrosetta.rosetta.core.pose import DockingPartners
-except ImportError:
-    # PyRosetta before the DockingPartners API: InterfaceAnalyzerMover.set_interface
-    # took the interface as a plain string. Both forms name the same A_B interface,
-    # so this is an API shim and not a change to what is scored. Kept so the engine
-    # runs in the published proteindj/bindcraft:v2.2 container, whose PyRosetta
-    # predates the newer signature; partial-craft:v2.3 has the newer one.
-    DockingPartners = None
-from pyrosetta.rosetta.protocols.relax import FastRelax
-from pyrosetta.rosetta.core.simple_metrics.metrics import RMSDMetric
-from pyrosetta.rosetta.core.select import get_residues_from_subset
-from pyrosetta.rosetta.core.io import pose_from_pose
-from pyrosetta.rosetta.protocols.rosetta_scripts import XmlObjects
 from .generic_utils import clean_pdb
-from .biopython_utils import hotspot_residues
+from .biopython_utils import (
+    hotspot_residues,
+    biopython_align_pdbs,
+    biopython_unaligned_rmsd,
+)
+
+# PyRosetta is imported conditionally: functions/__init__.py star-imports this module,
+# so a hard import would break every `import functions.*` in a PyRosetta-free image.
+pr = None
+try:
+    import pyrosetta as pr
+    from pyrosetta.rosetta.core.kinematics import MoveMap
+    from pyrosetta.rosetta.core.select.residue_selector import ChainSelector
+    from pyrosetta.rosetta.protocols.simple_moves import AlignChainMover
+    from pyrosetta.rosetta.protocols.analysis import InterfaceAnalyzerMover
+    try:
+        from pyrosetta.rosetta.core.pose import DockingPartners
+    except ImportError:
+        # PyRosetta before the DockingPartners API: InterfaceAnalyzerMover.set_interface
+        # took the interface as a plain string. Both forms name the same A_B interface,
+        # so this is an API shim and not a change to what is scored. Kept so the engine
+        # runs in the published proteindj/bindcraft:v2.2 container, whose PyRosetta
+        # predates the newer signature; partial-craft:v2.3 has the newer one.
+        DockingPartners = None
+    from pyrosetta.rosetta.protocols.relax import FastRelax
+    from pyrosetta.rosetta.core.simple_metrics.metrics import RMSDMetric
+    from pyrosetta.rosetta.core.select import get_residues_from_subset
+    from pyrosetta.rosetta.core.io import pose_from_pose
+    from pyrosetta.rosetta.protocols.rosetta_scripts import XmlObjects
+    PYROSETTA_AVAILABLE = True
+except ImportError:
+    PYROSETTA_AVAILABLE = False
+
+
+def _alt():
+    """The OpenMM/FreeSASA/FASPR replacements, imported on first use.
+
+    pr_alternative_utils imports openmm and pdbfixer at module scope, which the
+    PyRosetta image does not carry, so this import stays out of module load.
+    """
+    from . import pr_alternative_utils
+    return pr_alternative_utils
+
 
 # Rosetta interface scores
-def score_interface(pdb_file, binder_chain="B"):
+def score_interface(pdb_file, binder_chain="B", use_pyrosetta=True):
+    if not use_pyrosetta or not PYROSETTA_AVAILABLE:
+        return _alt().pr_alternative_score_interface(pdb_file, binder_chain)
+
     # load pose
     pose = pr.pose_from_pdb(pdb_file)
 
@@ -154,7 +180,11 @@ def score_interface(pdb_file, binder_chain="B"):
     return interface_scores, interface_AA, interface_residues_pdb_ids_str
 
 # align pdbs to have same orientation
-def align_pdbs(reference_pdb, align_pdb, reference_chain_id, align_chain_id):
+def align_pdbs(reference_pdb, align_pdb, reference_chain_id, align_chain_id, use_pyrosetta=True):
+    if not use_pyrosetta or not PYROSETTA_AVAILABLE:
+        biopython_align_pdbs(reference_pdb, align_pdb, reference_chain_id, align_chain_id)
+        return
+
     # initiate poses
     reference_pose = pr.pose_from_pdb(reference_pdb)
     align_pose = pr.pose_from_pdb(align_pdb)
@@ -179,7 +209,12 @@ def align_pdbs(reference_pdb, align_pdb, reference_chain_id, align_chain_id):
     clean_pdb(align_pdb)
 
 # calculate the rmsd without alignment
-def unaligned_rmsd(reference_pdb, align_pdb, reference_chain_id, align_chain_id):
+def unaligned_rmsd(reference_pdb, align_pdb, reference_chain_id, align_chain_id, use_pyrosetta=True):
+    if not use_pyrosetta or not PYROSETTA_AVAILABLE:
+        return biopython_unaligned_rmsd(
+            reference_pdb, align_pdb, reference_chain_id, align_chain_id
+        )
+
     reference_pose = pr.pose_from_pdb(reference_pdb)
     align_pose = pr.pose_from_pdb(align_pdb)
 
@@ -211,7 +246,13 @@ def unaligned_rmsd(reference_pdb, align_pdb, reference_chain_id, align_chain_id)
     return round(rmsd, 2)
 
 # Relax designed structure
-def pr_relax(pdb_file, relaxed_pdb_path):
+def pr_relax(pdb_file, relaxed_pdb_path, use_pyrosetta=True):
+    if not use_pyrosetta or not PYROSETTA_AVAILABLE:
+        if not os.path.exists(relaxed_pdb_path):
+            # Fresh subprocess per design, to reset the GPU context.
+            _alt().openmm_relax_subprocess(pdb_file, relaxed_pdb_path, use_gpu_relax=True)
+        return
+
     if not os.path.exists(relaxed_pdb_path):
         # Generate pose
         pose = pr.pose_from_pdb(pdb_file)

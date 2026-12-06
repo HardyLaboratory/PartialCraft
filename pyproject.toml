@@ -37,8 +37,10 @@ select = ["E", "W", "F", "I", "UP", "B", "C4", "SIM", "RET", "RUF"]
 #
 #   functions/, bindcraft.py   BindCraft's original implementation, unchanged so a run on
 #                              that entry point reproduces upstream.
+#                              functions/pr_alternative_utils.py is FreeBindCraft's,
+#                              vendored on the same terms; F541 is its style, not a defect.
 #   src/ipsae.py               Dunbrack's ipsae.py v3, redistributed under its own terms.
-"functions/*.py" = ["E", "W", "I", "UP", "B", "C4", "SIM", "RET", "RUF", "F401", "F403", "F405", "F841"]
+"functions/*.py" = ["E", "W", "I", "UP", "B", "C4", "SIM", "RET", "RUF", "F401", "F403", "F405", "F541", "F841"]
 "bindcraft.py" = ["E", "W", "I", "UP", "B", "C4", "SIM", "RET", "RUF", "F401", "F403", "F405", "F841"]
 "src/ipsae.py" = ["E", "W", "I", "UP", "B", "C4", "SIM", "RET", "RUF", "F401", "F403", "F405", "F841"]
 

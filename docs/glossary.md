@@ -5,7 +5,7 @@
   `loss_objective` can drive.
 
 **anti-hotspot**
-: A target residue a binder should not bind. The counterpart to a hotspot.
+: A target residue a binder should not bind. The counterpart to a hotspot. Also known as a 'coldspot'
 
 **de novo design**
 : Designing a binder from a random starting sequence, with nothing held fixed.

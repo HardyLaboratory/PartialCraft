@@ -97,22 +97,6 @@ python -m nudgempnn.esm.convert --model esm2_t33_650M_UR50D \
 found through `nudgempnn_esm_weights_dir` or `$NUDGEMPNN_ESM2_DIR`. Roughly 2.6
 GB of float32 weights for the 650M model.
 
-The profile is a **masked-marginal** estimate over the sequence the backbone
-arrives with: position *i* is masked, ESM-2 predicts it from the rest, and the
-result becomes row *i*. That is *L* forward passes once per trajectory, not per
-sampled sequence.
-
-Read what it does not capture before reading a result off it. The conditioning
-context is wrong by construction — ProteinMPNN replaces most of the context the
-profile assumed — and a masked-marginal profile is 20 independent numbers per
-position, so it cannot express "R here only if D is there", which is most of what
-a language model knows about a fold. A positive result means the bias raised PLL;
-a null means this marginal, fixed-context form of ESM-2 preference did not move
-it. Neither licenses a claim about naturalness terms in general.
-
-The ESM-2 *naturalness loss* — `use_esm_loss`, which steered the trajectory's own
-sequence — is gone with the rest.
-
 ## Settings
 
 | key | what it is |
@@ -124,19 +108,5 @@ sequence — is gone with the rest.
 | `nudgempnn_esm_model`, `..._weights_dir`, `..._dtype`, `..._mode`, `..._mask`, `..._floor` | the ESM-2 profile |
 | `nudgempnn_temperature`, `nudgempnn_surface_cutoff`, `nudgempnn_interface_cutoff` | masking geometry, shared by every term |
 
-The masks and the charge band are the package's and are no longer set here: the
-measured configuration lives with the measurement.
-
 `settings_advanced/default_4stage_multimer_nudgempnn.json` is a template carrying
 every key at its default, with the terms off.
-
-## Settings that no longer exist
-
-The keys the removed terms used — `use_sap_loss`, `weights_sap`,
-`use_off_epitope_loss`, `use_buried_unsat_loss`, `use_core_packing_loss`,
-`use_interface_occupancy_loss`, `use_surface_hydrophobicity_loss`,
-`use_esm_loss`, the whole `mpnn_bias_*` and `mpnn_motif_weight_*` families and
-their tunables — are all registered in `RETIRED_SETTINGS`. A settings file that
-still carries one is **refused**, with what to set instead. That is deliberate: a
-key that was real once loads cleanly and steers nothing, which is the failure
-mode that voided two pilots.
