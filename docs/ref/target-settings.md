@@ -58,13 +58,29 @@ The JSON passed with `--settings`. Fields are the attributes of `TargetSettings`
 `target_fixed_positions` (default `null`)
 : Target positions held fixed.
 
+`region_lengths` (default `null`)
+: How long each variable region should be, N to C, one entry per region. `positions`
+  fixes how many there are: one between each pair of fixed segments, plus one at each
+  end, so a design keeping N segments has N+1. Entries may be range strings such as
+  `"10-20"`, drawn per trajectory, and `null` leaves a region at its input length.
+  A region the input chain does not have is one of length 0, so the same key grows a
+  new terminus and resizes a region that already exists. Omit the key to leave every
+  region unchanged. These are lengths, not deltas: `["10-20", "30-50"]` on
+  `positions: "1-20"` builds 10-20 residues before the segment and 30-50 after it.
+
 `length_adjustments` (default `null`)
-: Per variable region, residues to add or remove: `[0, 0, 3, 0]`. Entries may be range
-  strings such as `"5-10"` or `"-2-3"`, drawn per trajectory.
+: Superseded by `region_lengths`, which cannot be combined with it. Per variable
+  region, residues to add or remove: `[0, 0, 3, 0]`. Entries may be range strings such
+  as `"5-10"` or `"-2-3"`, drawn per trajectory. Here a region counts only when its
+  side's `terminal_extensions` entry is `0`, so the entries needed change with that
+  key.
 
 `terminal_extensions` (default `null`)
-: `[N_terminal, C_terminal]` residues added beyond the first and last fixed segment.
-  Entries may be range strings. See [terminal extensions](../terminal_extensions.md).
+: Superseded by `region_lengths`, which cannot be combined with it. `[N_terminal,
+  C_terminal]` residues that **replace** the flank outside the first and last fixed
+  segment. A non-zero entry is refused where that flank holds residues, since it would
+  discard them. Entries may be range strings. See
+  [terminal extensions](../terminal_extensions.md).
 
 `mask_rebuilt_region` (default `false`)
 : Drop the input coordinates over the designable binder positions, so the rebuild is not

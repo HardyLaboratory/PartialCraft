@@ -20,6 +20,7 @@ pytest.importorskip("numpy")
 import numpy as np
 
 from src.custom_design.colabdesign.af.prep import (
+    binder_region_slots,
     calculate_variable_region_mapping,
 )
 
@@ -27,9 +28,10 @@ BINDER_LEN = 60
 MOTIF = list(range(20, 30))          # an interior motif, positions 20-29
 
 
-def _map(binder_len, fixed, adjustments=None, extensions=None):
+def _map(binder_len, fixed, adjustments=None, extensions=None, region_lengths=None):
     return calculate_variable_region_mapping(
-        binder_len, {"pos": np.array(fixed)}, adjustments, extensions)
+        binder_len, {"pos": np.array(fixed)}, adjustments, extensions,
+        region_lengths=region_lengths)
 
 
 def test_no_adjustment_is_the_identity():
@@ -111,3 +113,94 @@ def test_an_extension_on_a_terminus_the_motif_already_reaches_is_allowed():
     fixed = list(range(20, BINDER_LEN))
     result = _map(BINDER_LEN, fixed, None, [0, 8])
     assert result["new_binder_len"] == BINDER_LEN + 8
+
+
+def test_a_delta_larger_than_its_region_is_refused():
+    """It used to invert the region and return a shorter binder, motif misplaced."""
+    with pytest.raises(ValueError, match="shorter than nothing"):
+        _map(BINDER_LEN, MOTIF, [0, -34], [0, 0])
+
+
+# ----------------------------------------------------------------- region_lengths
+#
+# One entry per variable region, N to C, each the length that region should have in
+# the binder that gets built. `positions` alone fixes how many there are: one between
+# each pair of fixed segments, plus one at each end, so a design keeping N segments
+# always has N+1. A flank the input chain lacks is a region of length 0, which is why
+# growing a new terminus needs no separate key.
+
+
+def test_slots_are_one_more_than_the_segments_kept():
+    segments, slots = binder_region_slots(BINDER_LEN, np.array(MOTIF))
+    assert segments == [(20, 29)]
+    assert slots == [20, 30], "the flanks either side of a single interior motif"
+
+    two = list(range(10, 20)) + list(range(40, 50))
+    segments, slots = binder_region_slots(BINDER_LEN, np.array(two))
+    assert segments == [(10, 19), (40, 49)]
+    assert slots == [10, 20, 10], "N flank, the gap, C flank"
+
+
+def test_keeping_one_helix_and_growing_both_ends():
+    """The motivating case: keep helix 1 of a 64-mer, build new tails either side.
+
+    The flank after the motif is 44 residues in the input and 40 in the design, which
+    the superseded keys could only say as a negative delta.
+    """
+    result = _map(64, list(range(20)), region_lengths=[15, 40])
+
+    assert result["new_binder_len"] == 15 + 20 + 40
+    assert list(result["fixed_positions_new"]) == list(range(15, 35))
+    assert list(result["fixed_positions_old"]) == list(range(20))
+
+
+def test_a_region_length_of_none_leaves_that_region_alone():
+    result = _map(BINDER_LEN, MOTIF, region_lengths=[None, 12])
+    assert result["new_binder_len"] == 20 + 10 + 12
+    assert list(result["fixed_positions_new"]) == MOTIF, "the N flank did not move"
+
+
+def test_it_says_the_same_thing_as_a_terminal_extension():
+    """A peptide whose motif is the whole chain: the numbers carry over unchanged."""
+    extended = _map(10, list(range(10)), None, [5, 8])
+    absolute = _map(10, list(range(10)), region_lengths=[5, 8])
+
+    assert absolute["new_binder_len"] == extended["new_binder_len"] == 23
+    assert list(absolute["fixed_positions_new"]) == list(extended["fixed_positions_new"])
+
+
+def test_it_builds_what_the_extensions_refuse():
+    """The case the superseded keys reject, stated as two lengths instead."""
+    result = _map(BINDER_LEN, MOTIF, region_lengths=[5, 8])
+    assert result["new_binder_len"] == 5 + 10 + 8
+    assert list(result["fixed_positions_new"]) == list(range(5, 15))
+
+
+def test_a_region_may_be_closed_entirely():
+    fixed = list(range(10, 20)) + list(range(40, 50))
+    result = _map(BINDER_LEN, fixed, region_lengths=[0, 0, 0])
+    assert result["new_binder_len"] == 20, "only the two motifs, fused"
+    assert list(result["fixed_positions_new"]) == list(range(20))
+
+
+def test_the_wrong_number_of_regions_names_the_ones_expected():
+    with pytest.raises(ValueError) as excinfo:
+        _map(BINDER_LEN, MOTIF, region_lengths=[15])
+
+    message = str(excinfo.value)
+    assert "2 variable region" in message
+    assert "N-terminal flank" in message and "C-terminal flank" in message
+    assert "null" in message, "the error has to say how to leave one unchanged"
+
+
+def test_a_negative_region_length_is_refused():
+    with pytest.raises(ValueError, match="shorter than nothing"):
+        _map(BINDER_LEN, MOTIF, region_lengths=[15, -1])
+
+
+@pytest.mark.parametrize(
+    ("adjustments", "extensions"), [([0, 0], None), (None, [0, 0])])
+def test_mixing_the_two_spellings_is_refused(adjustments, extensions):
+    """They count the regions differently, so a config setting both is ambiguous."""
+    with pytest.raises(ValueError, match="cannot be combined"):
+        _map(BINDER_LEN, MOTIF, adjustments, extensions, region_lengths=[15, 15])
