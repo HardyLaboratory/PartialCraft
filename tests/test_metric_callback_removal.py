@@ -8,6 +8,8 @@ the invariant the old bug violated is kept.
 import pytest
 
 pytest.importorskip("jax")
+# load_module("loss_functions") reaches the complete ColabDesign library at import time.
+pytest.importorskip("colabdesign")
 
 from conftest import FakeAFModel, fake_complex, load_module
 

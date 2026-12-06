@@ -1034,7 +1034,8 @@ def binder_fixed_pos_spec(positions, binder_chain):
 
 
 def resolve_binder_len(pdb_filename, target_chain, binder_chain, binder_fixed_pos=None,
-                       length_adjustments=None, terminal_extensions=None):
+                       length_adjustments=None, terminal_extensions=None,
+                       region_lengths=None):
     """The binder length a partial or redesign trajectory will build, before any model exists.
 
     ``_prep_binder`` and ``_prep_partial_binder`` settle this only once a set of
@@ -1057,7 +1058,8 @@ def resolve_binder_len(pdb_filename, target_chain, binder_chain, binder_fixed_po
     original_binder_len = sum(
         (pdb["idx"]["chain"] == c).sum() for c in binder_chain.split(","))
 
-    if length_adjustments is None and terminal_extensions is None:
+    if (length_adjustments is None and terminal_extensions is None
+            and region_lengths is None):
         return int(original_binder_len)
 
     if binder_fixed_pos is None:
@@ -1069,7 +1071,7 @@ def resolve_binder_len(pdb_filename, target_chain, binder_chain, binder_fixed_po
 
     mapping = calculate_variable_region_mapping(
         original_binder_len, {"pos": fixed_relative},
-        length_adjustments, terminal_extensions)
+        length_adjustments, terminal_extensions, region_lengths=region_lengths)
     return int(mapping["new_binder_len"])
 
 

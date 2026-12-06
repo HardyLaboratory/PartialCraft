@@ -2,8 +2,9 @@
 
 Partial hallucination and binder redesign do not design to a requested length. They
 rebuild an existing chain, so the length follows from the input PDB, the fixed
-``positions``, and any ``length_adjustments`` or ``terminal_extensions`` drawn for the
-trajectory. ``lengths`` described none of that, yet it named every trajectory: a file
+``positions``, and any ``region_lengths``, ``length_adjustments`` or
+``terminal_extensions`` drawn for the trajectory. ``lengths`` described none of that,
+yet it named every trajectory: a file
 could be called ``_l180_`` while holding a 203-residue binder, and the greedy mutation
 count was scaled from the same fiction.
 
@@ -28,15 +29,22 @@ from conftest import REPO_ROOT
 
 GENERATOR = os.path.join(REPO_ROOT, "src", "design", "trajectory_generator.py")
 DESIGNER = os.path.join(REPO_ROOT, "src", "design", "binder_designer.py")
+PREP = os.path.join(REPO_ROOT, "src", "custom_design", "colabdesign", "af", "prep.py")
 
 
 def _extract(source, class_name, name, namespace=None):
-    """Pull one method out of a class body, without importing the module."""
+    """Pull one function out of a file, without importing the module.
+
+    A None ``class_name`` finds a module-level function; prep.py is only importable
+    where the complete ColabDesign library is.
+    """
     with open(source) as handle:
         tree = ast.parse(handle.read())
-    cls = next(node for node in tree.body
-               if isinstance(node, ast.ClassDef) and node.name == class_name)
-    func = next(node for node in cls.body
+    body = tree.body
+    if class_name is not None:
+        body = next(node for node in tree.body
+                    if isinstance(node, ast.ClassDef) and node.name == class_name).body
+    func = next(node for node in body
                 if isinstance(node, ast.FunctionDef) and node.name == name)
     namespace = dict(namespace or {})
     exec(compile(ast.Module(body=[func], type_ignores=[]), "<extracted>", "exec"), namespace)
@@ -114,3 +122,92 @@ class TestLayoutIsDrawnPerTrajectory:
     def test_a_range_in_terminal_extensions_is_drawn(self, drawn):
         assert drawn(_designer(length_adjustments=None,
                                terminal_extensions=["5-10", "8-12"])) is True
+
+    def test_a_range_in_region_lengths_is_drawn(self, drawn):
+        assert drawn(_designer(region_lengths=["15-20"], length_adjustments=None,
+                               terminal_extensions=None)) is True
+
+    def test_plain_region_lengths_are_fixed(self, drawn):
+        """False here is the caller's licence to do the arithmetic on these entries."""
+        assert drawn(_designer(region_lengths=[19, 30], length_adjustments=None,
+                               terminal_extensions=None)) is False
+
+
+class _Mapping:
+    """Stands in for the resizing arithmetic, which test_variable_region_mapping.py pins."""
+
+    def __init__(self, new_binder_len=69):
+        self.new_binder_len = new_binder_len
+        self.kwargs = None
+
+    def __call__(self, *args, **kwargs):
+        self.kwargs = kwargs
+        return {"new_binder_len": self.new_binder_len}
+
+
+def _prep_globals(mapping):
+    """``resolve_binder_len``'s module globals, reduced to one two-chain input.
+
+    Chain B is a 115-residue target and chain A a 64-residue binder with 20 residues
+    fixed: the shape that named a trajectory ``_l64_`` while prep built 69 from it.
+    """
+    chains = np.array(["B"] * 115 + ["A"] * 64)
+    return {
+        "np": np,
+        "prep_pdb": lambda *a, **kw: {"idx": {"chain": chains}},
+        "prep_pos": lambda *a, **kw: {"pos": np.arange(115, 135)},
+        "calculate_variable_region_mapping": mapping,
+    }
+
+
+class TestResolveBinderLenSeesRegionLengths:
+    """The name and prep have to agree about every setting that resizes the binder.
+
+    ``region_lengths`` never reached this function. With the other two unset it returned
+    the input chain's length, the trajectory was named for that, and prep then built the
+    length ``region_lengths`` asked for -- which the generator refuses.
+    """
+
+    @staticmethod
+    def _resolve(mapping):
+        return _extract(PREP, None, "resolve_binder_len", _prep_globals(mapping))
+
+    def test_region_lengths_alone_still_resizes(self):
+        mapping = _Mapping(69)
+        got = self._resolve(mapping)("in.pdb", "B", "A", binder_fixed_pos="A1-20",
+                                     region_lengths=[19, 30])
+        assert got == 69, "64 is the input chain, not the binder prep builds"
+        assert mapping.kwargs["region_lengths"] == [19, 30]
+
+    def test_no_resize_setting_is_the_input_chain(self):
+        mapping = _Mapping(69)
+        assert self._resolve(mapping)("in.pdb", "B", "A", binder_fixed_pos="A1-20") == 64
+        assert mapping.kwargs is None, "nothing asked for a resize"
+
+
+class TestDerivedBinderLength:
+    """What the design loop forwards to prep's length call."""
+
+    @staticmethod
+    def _forwarded(*args):
+        calls = []
+
+        def resolve_binder_len(*_, **kwargs):
+            calls.append(kwargs)
+            return 69
+
+        fn = _extract(DESIGNER, "BinderDesigner", "_derived_binder_length", {
+            "resolve_binder_len": resolve_binder_len,
+            "binder_fixed_pos_spec": lambda positions, chain: positions,
+        })
+        fn(_designer(starting_pdb="in.pdb", chains="B", binder_chain="A",
+                     positions="1-20"), *args)
+        return calls[0]
+
+    def test_region_lengths_are_forwarded(self):
+        assert self._forwarded(None, None, [19, 30])["region_lengths"] == [19, 30]
+
+    def test_the_other_two_are_still_forwarded(self):
+        got = self._forwarded([0, 3], [5, 8])
+        assert got["length_adjustments"] == [0, 3]
+        assert got["terminal_extensions"] == [5, 8]
