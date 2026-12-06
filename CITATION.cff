@@ -1,5 +1,5 @@
 cff-version: 1.2.0
-title: mod-bindcraft
+title: PartialCraft
 message: >-
   Work using this software should cite the BindCraft paper. Work using the
   partial design methods this fork adds should additionally cite the
@@ -10,7 +10,7 @@ authors:
     given-names: Ben
   - family-names: Silke
     given-names: Dylan
-repository-code: https://github.com/HardyLaboratory/mod-bindcraft
+repository-code: https://github.com/HardyLaboratory/PartialCraft
 license: MIT
 
 references:

@@ -18,7 +18,7 @@ binaries the scoring stage runs.
 ## Install
 
 ```bash
-git clone https://github.com/HardyLaboratory/mod-bindcraft [install_folder]
+git clone https://github.com/HardyLaboratory/PartialCraft [install_folder]
 cd [install_folder]
 bash install_bindcraft.sh --cuda '12.4' --pkg_manager 'conda'
 ```
@@ -64,7 +64,7 @@ runs is the code in your working tree:
 
 ```bash
 apptainer exec --nv \
-    --bind /path/to/mod-bindcraft:/opt/BindCraft \
+    --bind /path/to/PartialCraft:/opt/BindCraft \
     bindcraft-partial.sif \
     /opt/conda/envs/BindCraft/bin/python /opt/BindCraft/bindcraft_refactored.py --settings ...
 ```
