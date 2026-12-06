@@ -62,6 +62,9 @@ class Designer:
     """Only what the extracted method reaches."""
 
     MAX_CONSECUTIVE_PROCESSING_FAILURES = LIMIT
+    #: The binder's chain in a trajectory PDB, which is what the method reads rather
+    #: than the input's `chains` setting. See test_mpnn_chain_namespace.py.
+    TRAJECTORY_BINDER_CHAIN = "B"
 
     def __init__(self, outcome, tmp_path):
         #: "ok", "raise" or "no_interface". The last is the only early return

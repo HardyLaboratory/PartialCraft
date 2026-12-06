@@ -2,6 +2,8 @@
 
 `design_mode` in the target settings selects one of three.
 
+![The three design modes, each as what you supply against what the trajectory builds. In binder mode you supply a target and every residue is designed. In partial mode the segments named in positions keep their sequence and the regions between them are rebuilt. In binder_redesign mode the fold is kept and the whole sequence replaced.](../img/design-modes.svg)
+
 ## `binder`: de novo
 
 The default, and stock BindCraft. The binder starts as a random sequence of a length drawn

@@ -1,0 +1,93 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 390" width="800" height="390" role="img" aria-labelledby="title desc">
+<title id="title">What a run reads and what it writes</title>
+<desc id="desc">Three JSON settings files go in, one per flag: target settings, filters and advanced settings. bindcraft.py repeats the design loop over them. Four directories come out, under design_path: Accepted, Rejected, Trajectory and MPNN, each with the CSV that describes it.</desc>
+<!-- Palette and type from partialbindcraft-experiments/tools/paper_palette.py:
+     blue names what writes the binder, green what judges it, every string is INK.
+     shortcut: fixed white surface, so the figure ignores the MkDocs dark-mode
+     toggle; swap for a light/dark pair if that starts to grate. -->
+<style>
+  .f { font-family: Arial, "Helvetica Neue", Helvetica, "Liberation Sans", "Nimbus Sans", sans-serif; fill: #1a1a1a; }
+  .h { font-size: 11px; font-weight: 700; }
+  .b { font-size: 10.5px; }
+  .s { font-size: 9px; }
+  .box { fill: #ffffff; stroke: #1a1a1a; stroke-width: 1.3; }
+  .ln { stroke: #1a1a1a; stroke-width: 1.3; fill: none; }
+</style>
+<defs>
+  <marker id="a" viewBox="0 0 10 10" refX="10" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+    <path d="M0,0 L10,5 L0,10 z" fill="#1a1a1a"/>
+  </marker>
+</defs>
+<rect x="0.5" y="0.5" width="799" height="389" fill="#ffffff" stroke="#cfcdc8"/>
+
+<text class="f h" x="24" y="42">You write three JSON files</text>
+<text class="f h" x="526" y="42">The run writes design_path</text>
+
+<!-- inputs -->
+<rect class="box" x="24" y="60" width="250" height="54"/>
+<text class="f h" x="36" y="77">Target settings, --settings</text>
+<text class="f s" x="36" y="91">starting_pdb, the target structure</text>
+<text class="f s" x="36" y="104">chains, hotspots, lengths, design_mode</text>
+
+<rect class="box" x="24" y="128" width="250" height="54"/>
+<text class="f h" x="36" y="145">Filters, --filters</text>
+<text class="f s" x="36" y="159">one threshold per metric</text>
+<text class="f s" x="36" y="172">and which direction passes</text>
+
+<rect class="box" x="24" y="196" width="250" height="54"/>
+<text class="f h" x="36" y="213">Advanced settings, --advanced</text>
+<text class="f s" x="36" y="227">design algorithm, iterations, loss weights</text>
+<text class="f s" x="36" y="240">and every optional loss term</text>
+
+<path class="ln" marker-end="url(#a)" d="M274,87 L314,122"/>
+<path class="ln" marker-end="url(#a)" d="M274,155 H314"/>
+<path class="ln" marker-end="url(#a)" d="M274,223 L314,188"/>
+
+<!-- the run -->
+<rect class="box" x="314" y="96" width="172" height="118"/>
+<text class="f h" x="326" y="118">python bindcraft.py</text>
+<circle cx="331" cy="135" r="4" fill="#78B9F5" stroke="#1a1a1a" stroke-width="0.5"/>
+<text class="f s" x="342" y="138">hallucination</text>
+<circle cx="331" cy="151" r="4" fill="#35984C" stroke="#1a1a1a" stroke-width="0.5"/>
+<text class="f s" x="342" y="154">trajectory filters</text>
+<circle cx="331" cy="167" r="4" fill="#78B9F5" stroke="#1a1a1a" stroke-width="0.5"/>
+<text class="f s" x="342" y="170">ProteinMPNN</text>
+<circle cx="331" cy="183" r="4" fill="#156234" stroke="#1a1a1a" stroke-width="0.5"/>
+<text class="f s" x="342" y="186">validation and acceptance</text>
+<text class="f s" x="400" y="232" text-anchor="middle">one trajectory at a time, until</text>
+<text class="f s" x="400" y="245" text-anchor="middle">number_of_final_designs pass</text>
+
+<path class="ln" d="M486,155 H506 M506,86 V284"/>
+<path class="ln" marker-end="url(#a)" d="M506,86 H526"/>
+<path class="ln" marker-end="url(#a)" d="M506,152 H526"/>
+<path class="ln" marker-end="url(#a)" d="M506,218 H526"/>
+<path class="ln" marker-end="url(#a)" d="M506,284 H526"/>
+
+<!-- outputs -->
+<rect class="box" x="526" y="60" width="250" height="52"/>
+<rect x="527" y="61" width="5" height="50" fill="#156234"/>
+<text class="f h" x="542" y="77">Accepted/</text>
+<text class="f s" x="542" y="91">the designs that cleared every filter</text>
+<text class="f s" x="542" y="104">ranked in final_design_stats.csv</text>
+
+<rect class="box" x="526" y="126" width="250" height="52"/>
+<rect x="527" y="127" width="5" height="50" fill="#8f8b83"/>
+<text class="f h" x="542" y="143">Rejected/</text>
+<text class="f s" x="542" y="157">the designs that did not</text>
+<text class="f s" x="542" y="170">tallied in failure_csv.csv</text>
+
+<rect class="box" x="526" y="192" width="250" height="52"/>
+<rect x="527" y="193" width="5" height="50" fill="#8f8b83"/>
+<text class="f h" x="542" y="209">Trajectory/</text>
+<text class="f s" x="542" y="223">every completed trajectory, and</text>
+<text class="f s" x="542" y="236">Clashing/ and LowConfidence/ for the rest</text>
+
+<rect class="box" x="526" y="258" width="250" height="52"/>
+<rect x="527" y="259" width="5" height="50" fill="#8f8b83"/>
+<text class="f h" x="542" y="275">MPNN/</text>
+<text class="f s" x="542" y="289">every sequence that was predicted</text>
+<text class="f s" x="542" y="302">scored in mpnn_design_stats.csv</text>
+
+<text class="f b" x="24" y="348">Every CSV row names the three settings files it was produced under, so a row describes itself. Point a</text>
+<text class="f b" x="24" y="366">second run at the same design_path and it reads those CSVs and carries on rather than starting over.</text>
+</svg>

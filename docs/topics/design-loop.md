@@ -4,6 +4,8 @@ One trajectory takes a target structure and produces either nothing or one or mo
 accepted designs. `BinderDesigner.run()` repeats it until `number_of_final_designs` are
 accepted.
 
+![The design loop. Six stages run in order: sampling, hallucination, trajectory filters, ProteinMPNN, validation and scoring, acceptance. Blue marks the two stages that write the binder, green the three that score or filter it. Three exits lead to discarded output, and the loop repeats until enough designs are accepted.](../img/design-loop.svg)
+
 ## 1. Sample the trajectory's parameters
 
 Before anything runs, the loop draws:

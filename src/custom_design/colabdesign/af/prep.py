@@ -539,6 +539,17 @@ class _af_prep:
       # Variable binder positions (designable)
       binder_variable_mask = binder_mask & (~binder_fixed_mask)
 
+      # Nothing designable: every binder row is fixed. The optimiser then samples from an
+      # all-zero distribution and dies on "probabilities contain NaN" in the semigreedy
+      # stage, four stages and several GPU-minutes in. Refuse here, before the model builds.
+      if not binder_variable_mask.any():
+          raise ValueError(
+              f"`positions` fixes all {self._binder_len} binder residues, so there is no "
+              "position left to design. Partial hallucination rebuilds whatever `positions` "
+              "does not name: either narrow `positions`, or give at least one variable "
+              "region a non-zero length in `region_lengths`."
+          )
+
       # Reference distances for the anchor term: from each FIXED binder residue's CA to each
       # removed target residue's CA, as they stand in the input complex. Cropping deletes the
       # distance relationships that pin the binder's orientation against the whole target -- a
@@ -1020,17 +1031,46 @@ def calculate_variable_region_mapping(original_binder_len, fixed_positions_parse
 def binder_fixed_pos_spec(positions, binder_chain):
     """``positions`` as ``prep_pos`` wants it: every range prefixed with the chain.
 
-    ``prep_pos`` resolves a range against a chain, so it needs 'A27-88' and not '27-88'.
-    The settings file names binder positions without the chain, because the chain is
-    already given by ``binder_chain``. A range that carries a prefix is left alone.
+    ``prep_pos`` resolves a range against a chain, so it needs 'A27-88' and not '27-88',
+    and it reads that chain as the single leading character. The settings file names
+    binder positions without the chain, because the chain is already given by
+    ``binder_chain``.
+
+    A prefix naming anything but a binder chain is refused. Such a prefix used to be
+    left alone, which sent the range to the target's rows -- and because the naming path
+    and prep both resolved it that way, the length guard saw no disagreement and the
+    motif was built out of target residues. An unprefixed range needs one binder chain
+    to belong to, so a multi-chain binder spells the chain out for every range: the
+    whole of ``binder_chain`` interpolated in front of a range used to produce 'A,C1-45',
+    which ``prep_pos`` reads as all of chain A plus C1-45.
     """
     if not positions:
         return None
-    return ",".join(
-        (stripped if stripped[0].isalpha() else f"{binder_chain}{stripped}")
-        for part in positions.split(",")
-        if (stripped := part.strip())
-    )
+    chains = [c for c in (part.strip() for part in (binder_chain or "").split(",")) if c]
+    spec = []
+    for part in positions.split(","):
+        stripped = part.strip()
+        if not stripped:
+            continue
+        if stripped[0].isalpha():
+            if stripped[0] not in chains:
+                raise ValueError(
+                    f"`positions` range {stripped!r} names chain {stripped[0]!r}, which is "
+                    f"not a binder chain (binder_chain={binder_chain!r}). `positions` names "
+                    "the binder residues to hold fixed, so a target range here would hold "
+                    "target residues and call them the binder's motif. Drop the prefix to "
+                    "mean the binder chain, or name a binder chain."
+                )
+            spec.append(stripped)
+        elif len(chains) == 1:
+            spec.append(f"{chains[0]}{stripped}")
+        else:
+            raise ValueError(
+                f"`positions` range {stripped!r} carries no chain prefix and binder_chain "
+                f"is {binder_chain!r}, naming {len(chains)} chains, so there is no single "
+                "chain to attach it to. Prefix every range with its binder chain."
+            )
+    return ",".join(spec)
 
 
 def resolve_binder_len(pdb_filename, target_chain, binder_chain, binder_fixed_pos=None,

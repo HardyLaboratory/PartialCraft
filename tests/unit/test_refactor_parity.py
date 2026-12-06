@@ -13,6 +13,7 @@ modules straight from disk, bypassing the package ``__init__`` chains, and stub
 ``jax`` (only referenced inside an unused ``check_jax_gpu`` helper).
 """
 
+import ast
 import importlib.util
 import json
 import sys
@@ -488,19 +489,25 @@ class TestSsPercentageHelper:
 # =========================================================================== #
 # C. partial-hallucination chain-prefix transform (pure logic)
 # =========================================================================== #
-def _prefix_binder_positions(positions, binder_chain):
-    """Faithful reproduction of ``binder_fixed_pos_spec`` in
-    src/custom_design/colabdesign/af/prep.py, which the partial path calls and the design
-    loop now calls too, to derive the trajectory's length from the same layout.
-    Reproduced rather than imported because that module pulls in colabdesign and JAX.
-    A source guard (test below) ensures this stays in sync with the real code."""
-    if not positions:
-        return None
-    return ",".join(
-        stripped if stripped[0].isalpha() else f"{binder_chain}{stripped}"
-        for part in positions.split(",")
-        if (stripped := part.strip())
-    )
+def _extract_binder_fixed_pos_spec():
+    """The real ``binder_fixed_pos_spec`` from
+    src/custom_design/colabdesign/af/prep.py, compiled on its own.
+
+    prep.py imports colabdesign and JAX; this one function needs neither. A hand-copy
+    used to stand in for it here, kept honest by a guard asserting its exact source
+    expression -- running the real code needs neither.
+    """
+    tree = ast.parse((ROOT / "src/custom_design/colabdesign/af/prep.py").read_text())
+    func = next(node for node in tree.body
+                if isinstance(node, ast.FunctionDef)
+                and node.name == "binder_fixed_pos_spec")
+    namespace = {}
+    exec(compile(ast.Module(body=[func], type_ignores=[]), "<extracted>", "exec"),
+         namespace)
+    return namespace["binder_fixed_pos_spec"]
+
+
+_prefix_binder_positions = _extract_binder_fixed_pos_spec()
 
 
 class TestChainPrefixTransform:
@@ -512,22 +519,30 @@ class TestChainPrefixTransform:
         ("27-88,", "A", "A27-88"),
         (None, "A", None),
         ("", "A", None),
+        ("B1-28,B54-75", "B", "B1-28,B54-75"),
+        ("C1-20,A5-9", "A,C", "C1-20,A5-9"),
     ])
     def test_cases(self, positions, chain, expected):
         assert _prefix_binder_positions(positions, chain) == expected
 
-    def test_source_still_matches_reference(self):
-        """Guard: the real expression must still be present, so the reference
-        implementation above remains a valid stand-in.
+    @pytest.mark.parametrize("positions,chain", [
+        ("A5-10", "B"),          # the target's chain
+        ("X1-5", "A"),           # a chain the complex does not have
+        ("1-45,50-100", "A,C"),  # no prefix, and no single chain to assume
+        ("1-5", ""),             # binder_chain never set
+    ])
+    def test_a_range_naming_no_binder_chain_is_refused(self, positions, chain):
+        """These used to pass straight through.
 
-        Quotes are normalised before matching, so reformatting the file does not fail
-        this. The expression used to be inline in the generator. It moved to a named
-        function when the design loop needed the same string, to derive a trajectory's
-        binder length before any model exists.
+        A prefix was left alone whatever it named, so a target range resolved to the
+        target's rows -- and since the naming path and prep both resolved it that way,
+        the built length matched the name and the length guard saw nothing. The motif
+        was then built out of target residues with nothing logged. A multi-chain
+        binder_chain was interpolated whole, turning "1-45" into "A,C1-45", which
+        prep_pos reads as all of chain A plus C1-45.
         """
-        src = (ROOT / "src/custom_design/colabdesign/af/prep.py").read_text().replace("'", '"')
-        assert 'stripped if stripped[0].isalpha() else f"{binder_chain}{stripped}"' in src
-        assert 'for part in positions.split(",")' in src
+        with pytest.raises(ValueError):
+            _prefix_binder_positions(positions, chain)
 
     def test_the_generator_calls_the_shared_helper(self):
         """Spelling it inline again would let the two callers drift apart."""

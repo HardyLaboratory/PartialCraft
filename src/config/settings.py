@@ -141,11 +141,23 @@ class TargetSettings:
             # rather than refused, because every settings file written before this sets it.
             print(f"lengths {self.lengths!r} is ignored in design_mode "
                   f"{self.design_mode!r}: the binder length comes from `binder_chain` in "
-                  "the starting PDB, and from `length_adjustments` and "
-                  "`terminal_extensions` where those are set.")
+                  "the starting PDB, and in partial mode from `region_lengths`, "
+                  "`length_adjustments` or `terminal_extensions` where those are set.")
 
         if any(int(value) <= 0 for value in self.lengths):
             raise ValueError(f"lengths must all be positive, got {self.lengths!r}")
+
+        # 0 used to load cleanly, run the pipeline, write header-only stats and print
+        # "Design Complete!" on the way to exit 0, which reads as a successful run that
+        # happened to find nothing. No value is a sentinel for "unlimited": the acceptance
+        # check in validators.py stops as soon as the count is reached.
+        if (isinstance(self.number_of_final_designs, bool)
+                or not isinstance(self.number_of_final_designs, int)
+                or self.number_of_final_designs < 1):
+            raise ValueError(
+                "number_of_final_designs must be a positive whole number, got "
+                f"{self.number_of_final_designs!r}"
+            )
 
         # Caught here rather than in prep, which runs once a GPU is already held. The
         # two spellings count the variable regions differently, so a file setting both
@@ -164,6 +176,21 @@ class TargetSettings:
                 "region_lengths must name every variable region `positions` leaves, "
                 "e.g. [\"10-20\", \"30-50\"]; omit the key to leave them all unchanged"
             )
+
+        # Only partial hallucination resizes the binder's variable regions. The other
+        # modes never resolve these keys nor hand them to prep, so a file that set one
+        # outside partial mode ran with the layout it asked for silently dropped.
+        if self.design_mode != "partial":
+            ignored = [name for name in ("region_lengths", "length_adjustments",
+                                         "terminal_extensions")
+                       if getattr(self, name) is not None]
+            if ignored:
+                raise ValueError(
+                    f"design_mode {self.design_mode!r} cannot resize the binder's "
+                    f"variable regions, so {', '.join(ignored)} would be read by nothing "
+                    "and the binder built as the input chain. Only 'partial' resizes "
+                    "them; drop the key(s) or set design_mode to 'partial'"
+                )
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> 'TargetSettings':
