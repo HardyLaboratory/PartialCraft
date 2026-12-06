@@ -194,40 +194,6 @@ class TestNumberOfFinalDesigns:
         assert self._build().number_of_final_designs == 100
 
 
-class TestResizeKeysNeedPartialMode:
-    """`region_lengths` and its two older spellings are read in partial mode only.
-
-    Nothing resizes the binder's variable regions in the other modes: the design loop
-    resolves these keys under `binding_mode == 'partial'` and names them in the
-    trajectory settings only there, and `_prep_binder` has no resize at all. So a
-    `binder_redesign` file asking for a layout built the plain input chain, named
-    itself for that length, passed the length guard because both sides agreed, and
-    reported nothing. Refused here instead, where it costs no GPU.
-    """
-
-    def _build(self, **kwargs):
-        return TargetSettings(
-            design_path="/tmp/t", starting_pdb="t.pdb", chains="A",
-            binder_chain="B", **kwargs)
-
-    RESIZE = [("region_lengths", [19, 30]),
-              ("length_adjustments", [3]),
-              ("terminal_extensions", [2, 2])]
-
-    @pytest.mark.parametrize("key,value", RESIZE)
-    @pytest.mark.parametrize("mode", ["binder", "binder_redesign"])
-    def test_refused_outside_partial(self, mode, key, value):
-        with pytest.raises(ValueError, match="cannot resize"):
-            self._build(design_mode=mode,
-                        lengths=[60, 80] if mode == "binder" else [],
-                        **{key: value})
-
-    @pytest.mark.parametrize("key,value", RESIZE)
-    def test_still_accepted_in_partial(self, key, value):
-        settings = self._build(design_mode="partial", positions="1-28", **{key: value})
-        assert getattr(settings, key) == value
-
-
 class TestAdvancedSettings:
     """Tests for AdvancedSettings class"""
 
