@@ -16,6 +16,9 @@ import pytest
 # submodule with "'jax' is not a package".
 pytest.importorskip("jax.numpy")
 pytest.importorskip("numpy")
+# src.custom_design.colabdesign is the repository's partial copy; the prep module imported
+# below reaches the complete library, which is a separate install.
+pytest.importorskip("colabdesign")
 
 import numpy as np
 

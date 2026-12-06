@@ -1,4 +1,4 @@
-# mod-bindcraft documentation
+# PartialCraft documentation
 
 ## First steps
 

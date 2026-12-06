@@ -33,8 +33,7 @@ otherwise.
 The segments named here keep their exact input sequence. That is what "the motif was
 retained" means; backbone RMSD to the input is descriptive and does not establish it.
 
-`loops` has one fewer entry than there are segments. `order` is `[0, 1, ..., n-1]` unless
-you are building a permuted topology.
+
 
 ## 4. Decide how long each variable region is
 

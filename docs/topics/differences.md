@@ -1,6 +1,6 @@
 # Differences from BindCraft
 
-mod-bindcraft is a fork of [BindCraft](https://github.com/martinpacesa/BindCraft). A run
+PartialCraft is a fork of [BindCraft](https://github.com/martinpacesa/BindCraft). A run
 that uses the shipped `settings_advanced/default_4stage_multimer.json` and a de novo
 target file does what BindCraft does. Everything below is added, and off unless named.
 
@@ -19,8 +19,8 @@ columns, and a test asserts exactly which ones, so the two cannot drift apart un
 ## Design modes that start from an existing binder
 
 Stock BindCraft designs de novo. This fork adds `partial` and `binder_redesign`, with
-`positions`, `loops`, `order`, `length_adjustments`, `terminal_extensions` and
-`mask_rebuilt_region`. See [design modes](design-modes.md).
+`positions`, `length_adjustments`, `terminal_extensions` and `mask_rebuilt_region`. See
+[design modes](design-modes.md).
 
 ## Target cropping
 

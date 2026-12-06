@@ -45,9 +45,7 @@ pass them through. See [run on a SLURM cluster](../howto/run-on-slurm.md).
 
 ## What a run prints first
 
-Three lines come from the module header first: the Python interpreter in use, the
-`XLA_FLAGS` value moved to `TF_XLA_FLAGS`, and the resulting `TF_XLA_FLAGS`. Then the
-version banner, then a provenance block naming:
+The version banner comes first, then a provenance block naming:
 
 - the engine root, its git HEAD, and whether the working tree is dirty;
 - the AlphaFold2 model class and its method resolution order;

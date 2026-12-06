@@ -16,32 +16,27 @@ This part assumes a PDB holding both the target and an existing binder.
     "starting_pdb": "./inputs/complex.pdb",
     "chains": "B",
     "target_hotspot_residues": "56,78,92",
-    "lengths": [180, 200],
     "number_of_final_designs": 100,
 
     "design_mode": "partial",
     "binder_chain": "A",
-    "positions": "1-9,11-20,24-40,46-48,57-81,91-175,186-203",
-    "loops": [1, 2, 1, 1, 2, 1],
-    "order": [0, 1, 2, 3, 4, 5, 6]
+    "positions": "1-9,11-20,24-40,46-48,57-81,91-175,186-203"
 }
 ```
 
-`chains` is the target. `binder_chain` is the existing binder in the same file. The three
-partial-mode keys are:
+`chains` is the target. `binder_chain` is the existing binder in the same file. One key
+does the rest of the work:
 
 `positions`
 : The residue ranges of the binder held fixed, comma-separated. Everything outside them is
   rebuilt. **These are the segments that survive into the design**, so a motif you intend
   to keep must be listed here exactly.
 
-`loops`
-: How many residues connect each consecutive pair of fixed segments. One fewer entry than
-  there are segments: the example has 7 segments and 6 loops.
+Everything `positions` leaves out is a loop: in the example, the six gaps between the
+seven fixed segments. Say nothing more and each is rebuilt at the length the input gave
+it.
 
-`order`
-: The order the segments are connected in. `[0, 1, 2, ...]` is sequential. Reordering
-  builds a permuted topology from the same segments.
+## Loop lengths, and growing the binder
 
 Omit any of the three and a default is used, so name them explicitly for anything you
 intend to reproduce.
@@ -65,9 +60,10 @@ Two older keys say the same things in deltas and cannot be combined with
 `terminal_extensions` replaces the flank outside the first and last segment. See
 [terminal extensions](../terminal_extensions.md).
 
-The binder the trajectory builds is therefore longer than the chain it started from. The
-pipeline carries the built length forward to the validation model; the length in
-`lengths` describes the input, not the design.
+The binder the trajectory builds is therefore a different length from the chain it started
+from. The pipeline works that length out before the trajectory starts, names the
+trajectory with it, and carries it forward to the validation model. There is no length to
+set: `lengths` belongs to de novo design and this mode ignores it.
 
 ## Cropping the target
 

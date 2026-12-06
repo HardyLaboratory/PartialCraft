@@ -8,7 +8,9 @@ accepted.
 
 Before anything runs, the loop draws:
 
-- a binder length from `lengths`;
+- a binder length from `lengths`, in de novo design. The other two modes rebuild an
+  existing chain, so the loop works their length out instead, from `binder_chain` in the
+  starting PDB and from the region layout below;
 - a random seed;
 - a helicity value, if `weights_helicity` is in play;
 - for partial hallucination, the terminal extensions and length adjustments for this

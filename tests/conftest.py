@@ -35,7 +35,14 @@ def _load_from(pkg_name, directory, name):
     spec = importlib.util.spec_from_file_location(full, os.path.join(directory, f"{name}.py"))
     module = importlib.util.module_from_spec(spec)
     sys.modules[full] = module
-    spec.loader.exec_module(module)
+    try:
+        spec.loader.exec_module(module)
+    except BaseException:
+        # A half-executed module left in sys.modules is handed to the next test as a
+        # module missing most of its names, which reports a missing dependency as an
+        # AttributeError on whichever function that test happened to call.
+        del sys.modules[full]
+        raise
     return module
 
 

@@ -1,35 +1,47 @@
-# Partial Hallucination Settings Guide
+# Partial hallucination settings guide
 
-This guide explains how to configure settings for partial hallucination in BindCraft.
+What a target settings JSON needs for `"design_mode": "partial"`. The full key list is in
+[docs/ref/target-settings.md](../docs/ref/target-settings.md).
 
-## Required Fields for Partial Hallucination
-
-When using `"design_mode": "partial"`, you need to specify these additional fields:
+## The two keys to set
 
 ### `binder_chain` (string, required)
-The chain ID of the binder protein that will be modified.
-- Example: `"A"` or `"B"`
 
-### `positions` (string, optional)
-Defines which residue ranges to keep fixed during design. Ranges are specified as comma-separated values.
+The chain ID of the existing binder in `starting_pdb`.
+
+- Example: `"A"`
+
+### `positions` (string, required)
+
+The binder residue ranges held fixed, comma-separated, in the numbering of the input PDB.
+Everything outside them is rebuilt, and each fixed segment keeps its exact input sequence.
+
 - Format: `"start1-end1,start2-end2,start3-end3,..."`
 - Example: `"1-9,11-20,24-40,46-48,57-81,91-175,186-203"`
-- If not provided, a random selection from predefined position arrays will be used
 
-### `loops` (list of integers, optional)
-Specifies the loop lengths between the conserved position segments. The number of elements should be one less than the number of position ranges.
-- Format: `[length1, length2, length3, ...]`
-- Example: `[1, 2, 1, 1, 2, 1]` (6 loops for 7 position ranges)
-- If not provided, loops will be calculated as `[1, 1, 1, ...]` with random additions of 0 or 1
+A trajectory with no fixed positions is refused. There is no default to fall back on, and
+the ranges are residue numbers, not positional indices.
 
-### `order` (list of integers, optional)
-Defines the order in which position segments are connected. Usually sequential but can be reordered.
-- Format: `[index1, index2, index3, ...]`
-- Example: `[0, 1, 2, 3, 4, 5, 6]` (sequential order)
-- Alternative: `[0, 2, 1, 3, 4, 5, 6]` (reordered)
-- If not provided, sequential order will be used: `[0, 1, 2, ..., n-1]`
+## Loop lengths
 
-## Example Configuration 1: Fully Specified
+The loops are whatever `positions` leaves out, so nothing lists them separately.
+`length_adjustments` is what sets how long they come out.
+
+### `length_adjustments` (list, optional)
+
+One entry per variable region: the residues to add or remove there.
+
+- Format: `[delta1, delta2, ...]`
+- Example: `[0, 0, 3, 0]` lengthens the third region by three; `-2` would shorten one
+- A range string draws a fresh value every trajectory: `["5-10", 0, 0, 0]`
+- Omit the key and every loop is rebuilt at the length the input gave it
+
+The variable regions are each gap between consecutive fixed segments, plus the flank
+beyond the first or last segment when that side's `terminal_extensions` entry is `0`. Give
+the wrong number of entries and the run stops and lists the regions it found, so start
+from that list rather than counting by hand.
+
+## Example 1: hold the motif, rebuild the rest
 
 ```json
 {
@@ -38,19 +50,20 @@ Defines the order in which position segments are connected. Usually sequential b
     "starting_pdb": "./inputs/my_complex.pdb",
     "chains": "B",
     "target_hotspot_residues": "56,78,92",
-    "lengths": [180, 200],
     "number_of_final_designs": 100,
     "design_mode": "partial",
     "binder_chain": "A",
-    "positions": "1-9,11-20,24-40,46-48,57-81,91-175,186-203",
-    "loops": [1, 2, 1, 1, 2, 1],
-    "order": [0, 1, 2, 3, 4, 5, 6]
+    "positions": "1-9,11-20,24-40,46-48,57-81,91-175,186-203"
 }
 ```
 
-## Example Configuration 2: Using Defaults
+Seven segments stay. The six gaps between them are rebuilt, each at its input length.
 
-If you omit `positions`, `loops`, and/or `order`, the algorithm will use default values:
+## Example 2: lengthen one loop
+
+The same binder, assuming `positions` reaches both ends of the chain so the internal gaps
+are the only variable regions. Three segments leave two gaps, so `length_adjustments`
+takes two entries.
 
 ```json
 {
@@ -59,86 +72,48 @@ If you omit `positions`, `loops`, and/or `order`, the algorithm will use default
     "starting_pdb": "./inputs/my_complex.pdb",
     "chains": "B",
     "target_hotspot_residues": "",
-    "lengths": [180, 200],
-    "number_of_final_designs": 100,
-    "design_mode": "partial",
-    "binder_chain": "A"
-}
-```
-
-In this case:
-- `positions` will be randomly selected from predefined arrays
-- `loops` will be calculated as `[1±(0 or 1), 1±(0 or 1), ...]`
-- `order` will be sequential: `[0, 1, 2, 3, ...]`
-
-## Example Configuration 3: Custom Positions Only
-
-You can specify positions but let the algorithm calculate loops and order:
-
-```json
-{
-    "design_path": "./outputs/my_partial_design/",
-    "binder_name": "my_binder",
-    "starting_pdb": "./inputs/my_complex.pdb",
-    "chains": "B",
-    "target_hotspot_residues": "",
-    "lengths": [180, 200],
     "number_of_final_designs": 100,
     "design_mode": "partial",
     "binder_chain": "A",
-    "positions": "1-40,46-81,91-203"
+    "positions": "1-40,46-81,91-203",
+    "length_adjustments": [5, "2-6"]
 }
 ```
 
-This will:
-- Use the specified positions: 3 segments
-- Calculate loops: `[1 or 2, 1 or 2]` (2 loops between 3 segments)
-- Use sequential order: `[0, 1, 2]`
+The first gap grows by five. The second grows by two to six residues, redrawn per
+trajectory, which is how you sample loop lengths rather than fixing one.
 
-## Example Configuration 4: Reordered Segments
+## Growing past the ends
 
-You can reorder how segments are connected:
+`length_adjustments` only resizes regions the input already has. To add residues before the
+first fixed segment or after the last, use `terminal_extensions`; see
+[terminal_extensions.md](../docs/terminal_extensions.md). Note that an extension replaces
+the flank outside the outermost segment rather than adding to it, so the run refuses a
+combination that would discard residues.
 
-```json
-{
-    "design_path": "./outputs/my_partial_design/",
-    "binder_name": "my_binder",
-    "starting_pdb": "./inputs/my_complex.pdb",
-    "chains": "B",
-    "target_hotspot_residues": "",
-    "lengths": [180, 200],
-    "number_of_final_designs": 100,
-    "design_mode": "partial",
-    "binder_chain": "A",
-    "positions": "1-20,24-48,57-203",
-    "loops": [5, 3],
-    "order": [0, 2, 1]
-}
-```
+This mode needs no `lengths`. The binder's length follows from the input chain and the
+settings above, and the pipeline works it out before the trajectory starts, names the
+trajectory with it, and carries it forward to validation.
 
-This connects: segment 0 → segment 2 → segment 1
+## Checking a configuration
 
-## Important Notes
-
-1. **Position ranges**: Must match the actual residue numbers in your PDB structure
-2. **Loop counts**: The number of loops must equal `(number of position ranges - 1)`
-3. **Order indices**: Must be a permutation of `[0, 1, 2, ..., n-1]` where `n` is the number of position ranges
-4. **Compatibility**: The `loops` and `order` lists must have compatible lengths with the `positions` string
-
-## Testing Your Configuration
-
-To test your configuration, run BindCraft with your settings file:
+Run it and read the first trajectory's output. See
+[docs/ref/cli.md](../docs/ref/cli.md) for the arguments.
 
 ```bash
-python main.py --settings settings_target/your_config.json --advanced settings_advanced/your_advanced.json --filters settings_filters/your_filters.json
+python bindcraft_refactored.py --settings settings_target/your_config.json
 ```
 
-Monitor the output for messages like:
-- `Using positions from settings: positions='...'`
-- `Using loops from settings: loops=[...]`
-- `Using order from settings: order=[...]`
+Two lines confirm what was picked up:
 
-Or if using defaults:
-- `Using random positions: positions='...'`
-- `Using calculated loops: loops=[...]`
-- `Using calculated order: order=[...]`
+- `Using positions from settings: positions='...'`
+- `Using length adjustments: [...]`
+
+The second appears only when the key is set. If you expected it and it is absent, the key
+did not reach the run.
+
+## Removed keys
+
+`loops` and `order` used to be accepted here. Nothing ever read them, so a file that set
+them described a topology the run did not build. Both are now refused with a message
+naming what to use instead.

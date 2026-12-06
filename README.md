@@ -1,6 +1,10 @@
 # PartialCraft
 
 A protein binder design tool, built from [BindCraft](https://github.com/martinpacesa/BindCraft) (Pacesa et al.) and [ColabDesign](https://github.com/sokrypton/ColabDesign).
+We built PartialCraft as we were avid users of BindCraft, and impressed by the empirical success of the tool. If you use PartialCraft, please cite BindCraft too.
+PartialCraft is refactor of BindCraft which is intended to enable use of the same AF2 backpropagation -> MPNN -> Rosetta *de novo* design while introducing a class based architecture and some speed improvements and utilisation of NudgeMPNN (https://github.com/HardyLaboratory/NudgeMPNN).
+
+However, PartialCraft also enables the hallucination based motif-scaffolding, redesign of an interface, or hallucination of a whole binder chain.
 
 BindCraft starts every binder from a random sequence. PartialCraft can start from a binder you already have: hold part of it fixed and rebuild the rest, or redesign the whole of it against the same target. It adds the loss terms those modes need, and a loss term here is a function you register rather than an edit to the design loop.
 
@@ -12,7 +16,7 @@ for how that works and how to choose a target.** We also use [nudgeMPNN](https:/
 
 Everything this fork adds is off by default. With the shipped advanced settings and a de novo target file, a run does what BindCraft does, and reuses its compiled AlphaFold2 graphs instead of rebuilding them for every trajectory.
 
-📖 **[Full documentation](https://HardyLaboratory.github.io/mod-bindcraft/)**
+📖 **[Full documentation](https://HardyLaboratory.github.io/PartialCraft/)**
 
 ## Table of Contents
 
@@ -24,7 +28,6 @@ Everything this fork adds is off by default. With the shipped advanced settings 
     - [Design modes ](#design-modes-)
     - [Loss terms ](#loss-terms-)
     - [ProteinMPNN ](#proteinmpnn-)
-    - [Reporting ](#reporting-)
   - [Settings ](#settings-)
   - [Filtering designs ](#filtering-designs-)
   - [What a run writes ](#what-a-run-writes-)
@@ -42,7 +45,7 @@ You can also install it through [ProteinDJ](https://github.com/HardyLaboratory/p
 PartialCraft needs an NVIDIA GPU. It defaults to PyRosetta for interface scoring (free for academic use, licensed for commercial use), but can also use a free alternative based on [FreeBindCraft](https://github.com/cytokineking/FreeBindCraft) with the `--no-pyrosetta` flag. 32 GB of GPU memory is comfortable; a large target and a long binder can exceed a smaller card.
 
 ```bash
-git clone https://github.com/HardyLaboratory/mod-bindcraft [install_folder]
+git clone https://github.com/HardyLaboratory/PartialCraft [install_folder]
 cd [install_folder]
 bash install_bindcraft.sh --cuda '12.4' --pkg_manager 'conda'
 ```
@@ -234,7 +237,7 @@ which is what makes a preempted job safe to requeue.
   designed binders with a measured binding outcome; `settings_filters/README.md` gives their
   precision, their recall and what each one is for.
 - We measured the added loss terms on only a few targets. Each has a page in
-  [the documentation](https://HardyLaboratory.github.io/mod-bindcraft/), and the preprint carries
+  [the documentation](https://HardyLaboratory.github.io/PartialCraft/), and the preprint carries
   the analysis.
 
 ### Relationship to upstream BindCraft <a name="upstream"></a>
@@ -297,5 +300,5 @@ what terms.
 ### Licence <a name="licence"></a>
 
 MIT, inherited from BindCraft, with a copyright line for this fork's authors alongside the
-upstream one. See [LICENSE](https://github.com/HardyLaboratory/mod-bindcraft/blob/develop/LICENSE). 
+upstream one. See [LICENSE](https://github.com/HardyLaboratory/PartialCraft/blob/develop/LICENSE). 
 PyRosetta and the AlphaFold2 parameters carry their own terms.

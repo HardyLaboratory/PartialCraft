@@ -27,7 +27,10 @@ The JSON passed with `--settings`. Fields are the attributes of `TargetSettings`
   an omitted key is not the same as `null` in every caller.
 
 `lengths` (default `[]`)
-: `[min, max]`. A binder length is drawn from this range per trajectory.
+: `[min, max]`. A binder length is drawn from this range per trajectory. De novo design
+  only, where it is required. The other two modes rebuild an existing chain, so their
+  length comes from `binder_chain` in the starting PDB and from `length_adjustments` and
+  `terminal_extensions`; set this key there and the run says it is ignoring it.
 
 `number_of_final_designs` (default `100`)
 : The run stops when this many designs have passed every filter.
@@ -48,13 +51,6 @@ The JSON passed with `--settings`. Fields are the attributes of `TargetSettings`
 : Comma-separated residue ranges of the binder held fixed, in the input PDB's numbering.
   These segments keep their exact input sequence.
 
-`loops` (default `[]`)
-: Residues connecting each consecutive pair of fixed segments. One fewer entry than there
-  are segments.
-
-`order` (default `[]`)
-: The order the segments are connected in. `[0, 1, ..., n-1]` is sequential.
-
 `target_fixed_positions` (default `null`)
 : Target positions held fixed.
 
@@ -74,6 +70,11 @@ The JSON passed with `--settings`. Fields are the attributes of `TargetSettings`
   as `"5-10"` or `"-2-3"`, drawn per trajectory. Here a region counts only when its
   side's `terminal_extensions` entry is `0`, so the entries needed change with that
   key.
+
+  The variable regions are the stretches `positions` leaves out: each gap between
+  consecutive fixed segments, plus the flank beyond the first or last segment when that
+  side's `terminal_extensions` entry is `0`. Pass the wrong number of entries and the
+  error lists the regions it found, so start from that list.
 
 `terminal_extensions` (default `null`)
 : Superseded by `region_lengths`, which cannot be combined with it. `[N_terminal,

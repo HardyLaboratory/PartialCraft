@@ -19,6 +19,7 @@ from src.config.settings import (
     realised_iterations,
 )
 from src.custom_design.colabdesign import mk_custom_af_model as mk_partial_binder_af_model
+from src.custom_design.colabdesign.af.prep import binder_fixed_pos_spec
 
 from ..analysis import StructureAnalyzer
 from ..utils import phase_timer
@@ -487,7 +488,6 @@ class TrajectoryGenerator:
         helicity_value: float,
         design_models: list,
         failure_csv: str,
-        # loops: int,
         ):
         """Generate a partial-hallucination trajectory for an existing binder.
 
@@ -499,7 +499,7 @@ class TrajectoryGenerator:
 
         Args:
             trajectory_settings: Per-trajectory settings; supplies fixed
-                positions, loop order, length adjustments and terminal extensions.
+                positions, length adjustments and terminal extensions.
             design_name: Name for this design.
             starting_pdb: Path to the existing binder/target complex PDB.
             chain: Target chain(s).
@@ -555,7 +555,7 @@ class TrajectoryGenerator:
         if target_hotspot_residues == "":
             target_hotspot_residues = None
 
-        # Get positions, order, and loops from trajectory_settings
+        # Get the fixed positions and the binder chain from trajectory_settings
         binder_chain = trajectory_settings.binder_chain
 
         positions = trajectory_settings.positions
@@ -610,15 +610,9 @@ class TrajectoryGenerator:
             # hotspots also focuses i_con on them, which is what naming them means.
             hotspot=target_hotspot_residues,
             # Each range is prefixed with the binder chain letter unless already prefixed.
-            binder_fixed_pos=(
-                ",".join(
-                    (r_stripped if r_stripped[0].isalpha() else f"{binder_chain}{r_stripped}")
-                    for r in positions.split(",")
-                    if (r_stripped := r.strip())
-                )
-                if positions
-                else None
-            ),  # colabdesign prep_pos requires a chain prefix (e.g. 'A27-88', not '27-88')
+            # The caller derives the trajectory's length from the same spec, so the
+            # prefixing lives in one place rather than being spelled twice.
+            binder_fixed_pos=binder_fixed_pos_spec(positions, binder_chain),
             # Keeps the target sequence fixed, and the binder's fixed segments with it.
             fix_seq=self.advanced_settings.fix_seq,
             use_sidechains=self.advanced_settings.use_sidechains,  # optional
@@ -722,6 +716,8 @@ class TrajectoryGenerator:
                 tol=getattr(self.advanced_settings, "target_anchor_tol", 1.0),
                 d_max=getattr(self.advanced_settings, "target_anchor_dmax", 30.0),
             )
+
+        length = self._built_binder_length(length, design_name)
 
         greedy_tries = math.ceil(length * (self.advanced_settings.greedy_percentage / 100))
 
@@ -857,6 +853,8 @@ class TrajectoryGenerator:
 
         self._register_loss_terms(trajectory_settings, helicity_value)
 
+        length = self._built_binder_length(length, design_name)
+
         # Calculate greedy tries
         greedy_tries = math.ceil(length * (self.advanced_settings.greedy_percentage / 100))
 
@@ -867,6 +865,30 @@ class TrajectoryGenerator:
         self._run_design_algorithm(design_models, greedy_tries, length, model_pdb_path, failure_csv)
 
         return self._finish_trajectory(design_name, length, model_pdb_path, failure_csv)
+
+    def _built_binder_length(self, length, design_name):
+        """The length prep built, checked against the length the caller derived.
+
+        Partial hallucination and binder redesign take the binder length from the input
+        PDB and the region layout, not from ``lengths``. The design loop needs it before
+        any model exists, because the trajectory name carries it and both the resume check
+        and the concurrent-job claim key on that name, so it derives the number with
+        ``resolve_binder_len``, which repeats what prep does.
+
+        A disagreement means those two have drifted apart, and the trajectory would be
+        saved under a name that misreports its own contents -- which is the defect this
+        whole path exists to stop. Refuse it rather than write it. Everything below also
+        scales with this number: the greedy mutation count and every pLDDT slice.
+        """
+        built = int(self.af_model._binder_len)
+        if built != length:
+            raise ValueError(
+                f"{design_name} was named for a {length}-residue binder, but prep built "
+                f"{built}. resolve_binder_len in src/custom_design/colabdesign/af/prep.py, "
+                "which names a trajectory before its model exists, no longer agrees with "
+                "the prep path that builds it; a change to one has to reach the other."
+            )
+        return built
 
     def _finish_trajectory(self, design_name, length, model_pdb_path, failure_csv):
         """Save, validate and record a finished trajectory, and return the model.

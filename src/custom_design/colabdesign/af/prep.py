@@ -1016,6 +1016,65 @@ def calculate_variable_region_mapping(original_binder_len, fixed_positions_parse
         'variable_regions': variable_regions_new
     }
 
+
+def binder_fixed_pos_spec(positions, binder_chain):
+    """``positions`` as ``prep_pos`` wants it: every range prefixed with the chain.
+
+    ``prep_pos`` resolves a range against a chain, so it needs 'A27-88' and not '27-88'.
+    The settings file names binder positions without the chain, because the chain is
+    already given by ``binder_chain``. A range that carries a prefix is left alone.
+    """
+    if not positions:
+        return None
+    return ",".join(
+        (stripped if stripped[0].isalpha() else f"{binder_chain}{stripped}")
+        for part in positions.split(",")
+        if (stripped := part.strip())
+    )
+
+
+def resolve_binder_len(pdb_filename, target_chain, binder_chain, binder_fixed_pos=None,
+                       length_adjustments=None, terminal_extensions=None,
+                       region_lengths=None):
+    """The binder length a partial or redesign trajectory will build, before any model exists.
+
+    ``_prep_binder`` and ``_prep_partial_binder`` settle this only once a set of
+    AlphaFold2 parameters has been loaded, which is far too late for the trajectory name:
+    the name is what the resume check and the concurrent-job claim key on, and it used to
+    carry a length drawn from ``lengths`` that described the input and not the design. Both
+    prep paths compute the length the way this does, and both refuse a trajectory whose
+    built length disagrees with what the caller derived, so a change to one must reach here.
+
+    ``ignore_missing`` is True for every chain in both prep paths -- a scalar in
+    ``_prep_partial_binder`` and an all-True list in ``_prep_binder``, which ``prep_pdb``
+    broadcasts identically -- so it is fixed rather than exposed.
+
+    The target crop is deliberately skipped. It removes target residues only, so it cannot
+    change the binder's residue count; and because ``prep_pos`` resolves positions by chain
+    and residue number, subtracting each case's own target length gives the same
+    binder-relative indices cropped or not.
+    """
+    pdb = prep_pdb(pdb_filename, chain=f"{target_chain},{binder_chain}", ignore_missing=True)
+    original_binder_len = sum(
+        (pdb["idx"]["chain"] == c).sum() for c in binder_chain.split(","))
+
+    if (length_adjustments is None and terminal_extensions is None
+            and region_lengths is None):
+        return int(original_binder_len)
+
+    if binder_fixed_pos is None:
+        fixed_relative = np.array([], dtype=int)
+    else:
+        target_len = sum(
+            (pdb["idx"]["chain"] == c).sum() for c in target_chain.split(","))
+        fixed_relative = prep_pos(binder_fixed_pos, **pdb["idx"])["pos"] - target_len
+
+    mapping = calculate_variable_region_mapping(
+        original_binder_len, {"pos": fixed_relative},
+        length_adjustments, terminal_extensions, region_lengths=region_lengths)
+    return int(mapping["new_binder_len"])
+
+
 def repeat_idx(idx, copies=1, offset=50):
   idx_offset = np.repeat(np.cumsum([0]+[idx[-1]+offset]*(copies-1)),len(idx))
   return np.tile(idx,copies) + idx_offset

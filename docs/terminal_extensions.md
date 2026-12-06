@@ -104,7 +104,6 @@ In this case:
     "starting_pdb": "./inputs/my_binder.pdb",
     "chains": "A",
     "number_of_final_designs": 100,
-    "lengths": [60, 80],
     "design_mode": "partial",
     "binder_chain": "B",
     "positions": "B10-30,B50-70"
@@ -124,7 +123,6 @@ This designs a binder with:
     "starting_pdb": "./inputs/my_binder.pdb",
     "chains": "A",
     "number_of_final_designs": 100,
-    "lengths": [80, 100],
     "design_mode": "partial",
     "binder_chain": "B",
     "positions": "B10-30,B50-70",

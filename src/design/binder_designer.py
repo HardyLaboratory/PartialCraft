@@ -13,6 +13,7 @@ import pandas as pd
 from Bio.PDB import PDBParser
 
 from src.config.settings import DESIGN_MODES, TrajectorySettings
+from src.custom_design.colabdesign.af.prep import binder_fixed_pos_spec, resolve_binder_len
 
 from ..analysis import SequenceAnalyzer, StructureAnalyzer
 from ..scoring import FilterEngine, make_scorer
@@ -57,7 +58,8 @@ class BinderDesigner:
         )
         self.mpnn_opt = MPNNOptimizer(
             self.settings.advanced,
-            self.paths
+            self.paths,
+            self.settings.target.chains
         )
         self.predictor = PredictionEngine(
             self.settings.advanced,
@@ -240,9 +242,7 @@ class BinderDesigner:
         # see check_helper_binaries.
         SystemValidator.check_helper_binaries(self.settings.advanced)
 
-        print(
-            f"Running binder design for target {os.path.basename(self.settings.target.design_path)}"
-        )
+        print(f"Running binder design for target {self.settings.target.binder_name}")
         print(f"Design settings used: {self.settings.advanced.design_algorithm}")
 
         # Create dataframes
@@ -317,7 +317,22 @@ class BinderDesigner:
         if self.settings.advanced.max_trajectories not in (False, None):
             return
 
-        if self.seed_pool is not None:
+        if self.binding_mode != 'binder':
+            # These modes rebuild the input chain, so they ignore `lengths` and any warm
+            # start alike. Reading `lengths` here is what let this guard wave through a
+            # run that could only ever produce one name.
+            if self._layout_is_drawn_per_trajectory():
+                # A drawn region layout builds a different length, and so a different
+                # name, from one trajectory to the next.
+                return
+            # The adjustments need no resolving: the branch above established that every
+            # entry is already an integer.
+            lengths = [self._derived_binder_length(
+                getattr(self.settings.target, 'length_adjustments', None),
+                getattr(self.settings.target, 'terminal_extensions', None),
+                getattr(self.settings.target, 'region_lengths', None),
+            )]
+        elif self.seed_pool is not None:
             # A seeded trajectory takes its length from the seed sequence.
             lengths = sorted({len(sequence) for sequence in self.seed_pool.seqs})
         else:
@@ -326,15 +341,45 @@ class BinderDesigner:
         if len(lengths) > 1:
             return
 
+        if self.seed_pool is not None:
+            remedy = "add a seed sequence of a different length, "
+        elif self.binding_mode == 'binder':
+            remedy = "widen `lengths`, "
+        else:
+            # `lengths` is not read in the derived-length modes, so widening it would
+            # change nothing. Only the seed or a trajectory limit can help.
+            remedy = ""
+
         raise ValueError(
             "BINDCRAFT_FIXED_SEED pins every trajectory of this run to one seed, only one "
             f"binder length is possible ({lengths[0]}), and max_trajectories sets no "
             "limit. Every trajectory would therefore carry the same name: the first would "
             "run and the design loop would then spin on a held GPU until walltime, "
-            "designing nothing and still exiting 0. Set max_trajectories, widen `lengths`, "
-            "or unset BINDCRAFT_FIXED_SEED and set `run_seed` instead, which makes a run "
+            f"designing nothing and still exiting 0. Set max_trajectories, {remedy}or "
+            "unset BINDCRAFT_FIXED_SEED and set `run_seed` instead, which makes a run "
             "reproducible without making its trajectories identical."
         )
+
+    def _layout_is_drawn_per_trajectory(self) -> bool:
+        """Whether the binder's region layout is drawn fresh for each trajectory.
+
+        A `region_lengths`, `length_adjustments` or `terminal_extensions` entry may be a
+        range -- "5-10" or [5, 10] -- which draws a value per trajectory and so varies the
+        built length. A plain integer does not. Anything that is not an integer counts as
+        drawn, which treats the pointless `"0"` and `region_lengths`' None ("leave this
+        region alone") as if they varied; the cost is one guard that declines to fire,
+        against spelling out the range grammar a second time.
+
+        Every setting that resizes the binder belongs here, because the caller reads a
+        False as "every entry is already an integer" and does the arithmetic itself.
+        """
+        if self.binding_mode != 'partial':
+            return False
+        for key in ('region_lengths', 'length_adjustments', 'terminal_extensions'):
+            for value in getattr(self.settings.target, key, None) or ():
+                if not isinstance(value, (int, np.integer)):
+                    return True
+        return False
 
     def _run_design_loop(self) -> None:
         """Main design loop"""
@@ -406,6 +451,36 @@ class BinderDesigner:
             )
         )
 
+    def _derived_binder_length(self, length_adjustments, terminal_extensions,
+                               region_lengths=None):
+        """The binder length this trajectory will build, for the design name.
+
+        Partial hallucination and binder redesign do not design to a requested length: they
+        rebuild an existing chain, so the length follows from the input PDB, the fixed
+        `positions`, and any `region_lengths`, `length_adjustments` or
+        `terminal_extensions` drawn for this trajectory. The name needs it before any
+        AlphaFold2 parameters are loaded, because the resume check and the concurrent-job
+        claim both key on the name -- so this repeats the prep computation, and the
+        generator refuses a trajectory whose built length disagrees.
+
+        Every setting prep resizes the binder by has to arrive here. `region_lengths` did
+        not, so a config that set it alone was named for the input chain and refused on the
+        length prep built from it.
+
+        `lengths` used to supply this number. It described the input chain at best, and the
+        name it produced disagreed with the binder actually built.
+        """
+        target = self.settings.target
+        return resolve_binder_len(
+            target.starting_pdb,
+            target_chain=target.chains,
+            binder_chain=target.binder_chain,
+            binder_fixed_pos=binder_fixed_pos_spec(target.positions, target.binder_chain),
+            length_adjustments=length_adjustments,
+            terminal_extensions=terminal_extensions,
+            region_lengths=region_lengths,
+        )
+
     def _run_trajectory_iteration(self) -> None:
         """Run one complete trajectory iteration"""
         # Generate design parameters
@@ -414,19 +489,48 @@ class BinderDesigner:
             os.environ.get("BINDCRAFT_FIXED_SEED")
             or rng.randint(0, high=999999, size=1, dtype=int)[0]
         )
-        samples = np.arange(
-            min(self.settings.target.lengths),
-            max(self.settings.target.lengths) + 1
-        )
-        length = rng.choice(samples)
+        # Only de novo design draws a binder length. The other two modes build whatever the
+        # input chain and the region layout give them, so there is nothing to draw and
+        # `lengths` is not read.
+        length = None
+        if self.binding_mode == 'binder':
+            samples = np.arange(
+                min(self.settings.target.lengths),
+                max(self.settings.target.lengths) + 1
+            )
+            length = int(rng.choice(samples))
         helicity_value = SystemValidator.load_helicity(self.settings.advanced, rng)
 
         # A seeded trajectory takes its length from the seed rather than from the sampled
         # design_length, because the starting sequence has to fit the binder it initialises.
+        # Only de novo design installs a warm start -- the other two modes start from the
+        # input chain -- so only there does a seed sequence decide anything. The pool is
+        # built from `seed_sequences_fasta` whatever the mode, and letting it rename a
+        # trajectory it cannot seed would put a length in the name that nothing built.
         seed_sequence = seed_sequence_id = None
-        if self.seed_pool is not None:
+        if self.seed_pool is not None and self.binding_mode == 'binder':
             seed_sequence_id, seed_sequence = self.seed_pool.for_trajectory(self.trajectory_n)
             length = len(seed_sequence)
+
+        # Drawn before the design name, because the name carries the binder's length and
+        # these settings are what make the built binder a different size from the input
+        # chain. Resolved here rather than in TrajectorySettings.__post_init__, which has no
+        # access to the run generator and would draw them from numpy's global one -- leaving
+        # the binder's shape outside everything run_seed makes reproducible. Drawn once and
+        # carried: a range drawn a second time gives the generator a different shape from
+        # the one the name was built from, and it refuses a length that disagrees.
+        region_lengths = length_adjustments = terminal_extensions = None
+        if self.binding_mode == 'partial':
+            length_adjustments = TrajectorySettings.resolve_adjustments(
+                getattr(self.settings.target, 'length_adjustments', None), rng)
+            terminal_extensions = TrajectorySettings.resolve_adjustments(
+                getattr(self.settings.target, 'terminal_extensions', None), rng)
+            region_lengths = TrajectorySettings.resolve_adjustments(
+                getattr(self.settings.target, 'region_lengths', None), rng)
+
+        if length is None:
+            length = self._derived_binder_length(length_adjustments, terminal_extensions,
+                                                 region_lengths)
 
         # Generate design name
         design_name = f"{self.settings.target.binder_name}_l{length}_s{seed}"
@@ -459,21 +563,12 @@ class BinderDesigner:
         }
         if self.binding_mode == 'partial':
             trajectory_settings_dict.update({
-                'loops': self.settings.target.loops,
-                'order': self.settings.target.order,
                 'positions': self.settings.target.positions,
                 'binder_chain': self.settings.target.binder_chain,
                 'target_fixed_positions': self.settings.target.target_fixed_positions,
-                # Resolved here rather than in TrajectorySettings.__post_init__, which
-                # has no access to the run generator and would draw these from numpy's
-                # global one -- leaving the binder's shape outside everything run_seed
-                # makes reproducible.
-                'region_lengths': TrajectorySettings.resolve_adjustments(
-                    getattr(self.settings.target, 'region_lengths', None), rng),
-                'length_adjustments': TrajectorySettings.resolve_adjustments(
-                    getattr(self.settings.target, 'length_adjustments', None), rng),
-                'terminal_extensions': TrajectorySettings.resolve_adjustments(
-                    getattr(self.settings.target, 'terminal_extensions', None), rng),
+                'region_lengths': region_lengths,
+                'length_adjustments': length_adjustments,
+                'terminal_extensions': terminal_extensions,
                 'mask_rebuilt_region': getattr(self.settings.target, 'mask_rebuilt_region', False),
                 # This dict is an explicit key list, not a copy of the target settings: a field
                 # added to TargetSettings and read off trajectory_settings is None here unless it

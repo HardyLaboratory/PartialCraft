@@ -38,3 +38,5 @@ bindcraft_jax_cache/
 wheelhouse/
 packages/
 *.egg-info/
+
+experiments/

@@ -24,13 +24,16 @@ import tempfile
 os.environ.setdefault("JAX_PLATFORMS", "cpu")
 
 try:
+    # colabdesign is a guard only: the modules _load pulls in reach the complete library
+    # at import time, so a host without it fails here exactly as one without jax does.
+    import colabdesign  # noqa: F401
     import jax
     import jax.numpy as jnp
-except ModuleNotFoundError:          # collected by pytest on a host without jax
+except ModuleNotFoundError as exc:   # collected by pytest on a host missing either
     # Skip rather than let the ImportError out: at collection time an uncaught one
     # aborts the entire run, so every other suite reports nothing either.
     import pytest
-    pytest.skip("jax is not installed", allow_module_level=True)
+    pytest.skip(f"{exc.name} is not installed", allow_module_level=True)
 import numpy as np
 
 REPO = pathlib.Path(__file__).resolve().parents[2]
