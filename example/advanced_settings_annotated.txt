@@ -2,10 +2,72 @@ advanced settings, annotated for partial design
 ===============================================
 
 The settings below are the ones worth a decision when you rebuild part of an existing
-binder around a fixed motif. Values are this example's. Keys this file does not mention
-are housekeeping: what gets saved, zipped or deleted, and tuning that behaves the same
-in partial design as anywhere else. The first section is important for what is retained during a design.
+binder around a fixed motif, and the values shown are the ones every example here uses.
+Keys this file does not mention are housekeeping: what gets saved, zipped or deleted,
+and tuning that behaves the same in partial design as anywhere else.
 
+Read `fix_seq` first. It is the one setting that decides whether the motif you supplied
+is the motif you get back.
+
+the examples
+------------
+
+Every example here shares the advanced settings annotated below.
+Only the target and the motif differ. What is particular to each:
+
+bcl1
+~~~~
+BH3 peptide grafted against BCL-xL, from PDB 2XA0 with the deposited
+chain labelling: the target is chain B (137 residues) and the peptide is
+chain D (26). The whole peptide is held fixed by positions D57-82, so both
+flanks start empty and region_lengths grows the binder to 46-66 residues.
+
+The bcl2_bax example is the same structure rebuilt to the benchmark
+convention (target chain A, donor chain B) with the shorter 15-residue BAX
+BH3 motif. The two are not interchangeable: the chain letters and the
+motif both differ.
+
+mcl1_bim
+~~~~~~~~
+BIM BH3 helix grafted onto a new scaffold against MCL-1 (PDB 2NL9).
+Target chain A is 148 residues, the donor peptide chain B is 23, and the
+15-residue motif EIWIAQELRRIGDEF is held fixed. region_lengths rebuilds
+both flanks, giving a binder of 35 to 95 residues.
+
+bcl2_bax
+~~~~~~~~
+BAX BH3 helix grafted against BCL-2 (PDB 2XA0). Target chain A is 137
+residues, donor chain B is 26, and the 15-residue motif KKLSECLRRIGDELD
+is held fixed, giving a binder of 35 to 95 residues. The `bcl1` example
+uses the same structure with a longer 26-residue motif and the opposite
+chain labelling, so the two are not interchangeable.
+
+keap1_nrf2
+~~~~~~~~~~
+NRF2 ETGE motif grafted against the KEAP1 Kelch domain (PDB 2FLU). The
+motif is only six residues, ETGEFL, against a 302-residue target, so most
+of the binder is built from nothing: 26 to 86 residues.
+
+wdr5_mll1
+~~~~~~~~~
+MLL1 Win motif grafted against the WDR5 beta-propeller (PDB 3EG6). Seven
+fixed residues, SARAEVH, and note the native numbering runs in the 3700s,
+which `positions` has to match. Binder length 27 to 87.
+
+psd95_cript
+~~~~~~~~~~~
+CRIPT C-terminal pentapeptide grafted against the PSD-95 PDZ3 domain
+(PDB 1BE9). Five fixed residues, KQTSV, and the binder grows from the
+N-terminus only, 25 to 85 residues.
+
+This one deliberately departs from the November campaign, which grew both
+flanks. PDZ domains read their partner's free C-terminal carboxylate, and
+V9 is the last residue of the motif, so building past it turns that
+carboxylate into an ordinary peptide bond. A one-sided pilot kept the
+total length and moved all of it to the N-terminus: designs with the motif
+at the binder C-terminus went from 0 of 120 to 88 of 88. Motif placement
+was accurate either way, about 0.7 A from native, so this is a chemistry
+correction rather than a design-quality one.
 
 Decides whether your motif survives
 -----------------------------------
@@ -77,7 +139,8 @@ start_monitoring = 600
 The optimisation schedule
 -------------------------
 design_algorithm = "4stage"
-    Partial design accepts 4stage, greedy and mcmc.
+    Partial design accepts 4stage, greedy and mcmc; the guard that once limited
+    it is commented out, so an unexpected value runs rather than being refused.
 
 soft_iterations = 10
     Stage 1, logits over a relaxed sequence space.

@@ -74,22 +74,14 @@ from design quality and has to be reported separately.
 | `greedy_percentage` | `float` | `5.0` |
 | `use_sidechains` | `bool` | `False` |
 
-Holds the sequence of the residues `positions` names, not only their shape. Left off,
-AlphaFold2 pins those residues in place and still redesigns what they are: that is
-what fold-conditioned design wants, and not what grafting a motif wants. Set it when
-the supplied sequence is the point, as every shipped partial config does. It is also
-what records the input sequence that `use_wt_for_logit_init` reads.
+fix_seq controls whether the sequence is held fixed during the hallucination stages.
 
 | Setting | Type | Default |
 |---|---|---|
 | `fix_seq` | `bool` | `False` |
 
-Starts the sequence logits from the amino acids in the input instead of a random draw,
-so optimisation begins at the supplied sequence rather than finding its way there. On
-the partial-hallucination path this needs `fix_seq`: the input sequence it reads is
-recorded only when `fix_seq` is on, and the initialisation is skipped when that record
-is absent. Switched on by itself there, it does nothing and reports nothing. The other
-prep paths record the sequence unconditionally, so the pairing matters for partial runs.
+use_wt_for_logit_init controls whether the initial logits are set to the
+wild-type sequence that was supplied initially.
 
 | Setting | Type | Default |
 |---|---|---|
