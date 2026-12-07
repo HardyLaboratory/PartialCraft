@@ -568,14 +568,6 @@ class TrajectoryGenerator:
         if region_lengths is not None:
             print(f"Using region lengths: {region_lengths}")
 
-        length_adjustments = trajectory_settings.length_adjustments
-        if length_adjustments is not None:
-            print(f"Using length adjustments: {length_adjustments}")
-
-        terminal_extensions = trajectory_settings.terminal_extensions
-        if terminal_extensions is not None:
-            print(f"Using terminal extensions: {terminal_extensions}")
-
         # Prepare inputs
         # Complex with target chain B and binder chain A: the existing binder scaffold
         # to partly redesign.
@@ -594,8 +586,6 @@ class TrajectoryGenerator:
             print(f"Binder chain: {binder_chain}")
             print(f"Fixed positions: {positions}")
             print(f"Region lengths: {region_lengths}")
-            print(f"Length adjustments: {length_adjustments}")
-            print(f"Terminal extensions: {terminal_extensions}")
 
         self.af_model._prep_partial_binder(
             pdb_filename=starting_pdb,
@@ -619,8 +609,6 @@ class TrajectoryGenerator:
             # True selects AlphaFold2-multimer.
             use_multimer=self.advanced_settings.use_multimer_design,
             region_lengths=region_lengths,  # Absolute length of each variable region
-            length_adjustments=length_adjustments,  # Pass length adjustments for variable regions
-            terminal_extensions=terminal_extensions,  # Pass terminal extensions
             mask_rebuilt_region=getattr(trajectory_settings, "mask_rebuilt_region", False),
             target_crop_pos=getattr(trajectory_settings, "target_crop_pos", None),
             target_crop_radius=getattr(trajectory_settings, "target_crop_radius", None),

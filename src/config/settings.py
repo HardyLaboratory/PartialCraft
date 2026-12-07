@@ -72,12 +72,24 @@ def _reject_unknown_keys(cls, data, retired, label, tail):
 RETIRED_TARGET_SETTINGS = {
     "loops": (
         "removed: it was never read. The loops are whatever `positions` leaves out, and "
-        "their lengths come from `length_adjustments` -- one entry per variable region, "
-        'e.g. [0, 0, 3, 0], or a range string like "5-10" drawn per trajectory'
+        "their lengths come from `region_lengths` -- one entry per variable region, "
+        'e.g. [15, 40], or a range string like "10-20" drawn per trajectory'
     ),
     "order": (
         "removed: it was never read. Segments are always connected in the order "
         "`positions` lists them; no permuted topology was ever built"
+    ),
+    "length_adjustments": (
+        "removed: superseded by `region_lengths`, which states what each variable "
+        "region's length should be rather than how far it moves from the input. Add "
+        "each delta to that region's input length and list the results"
+    ),
+    "terminal_extensions": (
+        "removed: superseded by `region_lengths`, which states every region's length "
+        "and not just the two outer flanks, and which resizes a flank that holds "
+        "residues instead of refusing to discard it. [N, C] becomes [N], then one "
+        'null per gap between fixed segments, then [C] -- so ["10-20", "10-20"] for '
+        'one fixed segment and ["5", null, "8"] for two'
     ),
 }
 
@@ -106,10 +118,6 @@ class TargetSettings:
     # region at its input length. `positions` leaves one region between each pair of
     # fixed segments plus one at each end, so a design keeping N segments has N+1.
     region_lengths: list | None = None
-    length_adjustments: list | None = None  # Superseded by region_lengths [0,0,3,0]
-    terminal_extensions: list | None = (
-        None  # Superseded by region_lengths; [N-terminal, C-terminal] e.g. ["5-10", "8-12"]
-    )
     mask_rebuilt_region: bool = False  # drop input coordinates over designable binder positions
     target_crop_pos: str | None = None  # target residues to keep in the model e.g. "A25-109"
     target_crop_radius: float | None = (
@@ -141,8 +149,8 @@ class TargetSettings:
             # rather than refused, because every settings file written before this sets it.
             print(f"lengths {self.lengths!r} is ignored in design_mode "
                   f"{self.design_mode!r}: the binder length comes from `binder_chain` in "
-                  "the starting PDB, and in partial mode from `region_lengths`, "
-                  "`length_adjustments` or `terminal_extensions` where those are set.")
+                  "the starting PDB, and in partial mode from `region_lengths` "
+                  "where it is set.")
 
         if any(int(value) <= 0 for value in self.lengths):
             raise ValueError(f"lengths must all be positive, got {self.lengths!r}")
@@ -159,25 +167,13 @@ class TargetSettings:
                 f"{self.number_of_final_designs!r}"
             )
 
-        # Caught here rather than in prep, which runs once a GPU is already held. The
-        # two spellings count the variable regions differently, so a file setting both
-        # describes two different binders and there is no safe one to prefer.
-        if self.region_lengths is not None and (self.length_adjustments is not None
-                                                or self.terminal_extensions is not None):
-            also = [name for name in ("length_adjustments", "terminal_extensions")
-                    if getattr(self, name) is not None]
-            raise ValueError(
-                f"region_lengths cannot be combined with {' or '.join(also)}. "
-                "region_lengths states the length of every variable region, so it "
-                "replaces both; drop the other key(s)"
-            )
         if self.region_lengths is not None and not self.region_lengths:
             raise ValueError(
                 "region_lengths must name every variable region `positions` leaves, "
                 "e.g. [\"10-20\", \"30-50\"]; omit the key to leave them all unchanged"
             )
 
-        # These seven reach a trajectory only on the partial-hallucination branch of
+        # These five reach a trajectory only on the partial-hallucination branch of
         # `BinderDesigner._run_trajectory_iteration`, which builds the TrajectorySettings
         # from an explicit key list. In the other two modes they loaded cleanly, reached
         # nothing, and the trajectory ran on the defaults instead: no region resize, the
@@ -190,8 +186,6 @@ class TargetSettings:
                 name for name, value in (
                     ("target_fixed_positions", self.target_fixed_positions),
                     ("region_lengths", self.region_lengths),
-                    ("length_adjustments", self.length_adjustments),
-                    ("terminal_extensions", self.terminal_extensions),
                     ("mask_rebuilt_region", self.mask_rebuilt_region),
                     ("target_crop_pos", self.target_crop_pos),
                     ("target_crop_radius", self.target_crop_radius),
@@ -228,8 +222,8 @@ class TrajectorySettings:
 
     Bundles everything ``TrajectoryGenerator`` needs to generate one binder
     trajectory (de novo, partial-hallucination, or redesign). Range-valued
-    fields (``length_adjustments``, ``terminal_extensions``) are resolved to
-    concrete integers in ``__post_init__``.
+    entries in ``region_lengths`` are resolved to concrete integers in
+    ``__post_init__``.
 
     Attributes:
         design_name: Unique name for this design/trajectory.
@@ -246,8 +240,6 @@ class TrajectorySettings:
         target_fixed_positions: Target residues to keep fixed (optional).
         region_lengths: Absolute length of each variable region, N to C; ints,
             "min-max" ranges, or None to keep a region at its input length.
-        length_adjustments: Superseded. Per-region length deltas.
-        terminal_extensions: Superseded. ``[N-terminal, C-terminal]`` extensions.
     """
     design_name: str = ''
     length: int = 0
@@ -264,10 +256,6 @@ class TrajectorySettings:
     positions: str | None = None
     target_fixed_positions: str | None = None
     region_lengths: list | None = None
-    length_adjustments: list | None = None
-    terminal_extensions: list | None = (
-        None  # List of [N-terminal, C-terminal] extensions as integers or ranges ["5-10", "8-12"]
-    )
     mask_rebuilt_region: bool = False  # drop input coordinates over designable binder positions
     target_crop_pos: str | None = None  # target residues to keep in the model e.g. "A25-109"
     target_crop_radius: float | None = (
@@ -280,10 +268,6 @@ class TrajectorySettings:
         """Resolve any ranges in the region-length settings."""
         if self.region_lengths is not None:
             self.region_lengths = self._process_region_lengths(self.region_lengths)
-        if self.length_adjustments is not None:
-            self.length_adjustments = self._process_length_adjustments(self.length_adjustments)
-        if self.terminal_extensions is not None:
-            self.terminal_extensions = self._process_terminal_extensions(self.terminal_extensions)
 
     @classmethod
     def resolve_adjustments(cls, values, rng=None):
@@ -391,63 +375,6 @@ class TrajectorySettings:
         print(f"Processed region lengths: {lengths} -> {processed}")
         return processed
 
-    def _process_length_adjustments(self, adjustments):
-        """
-        Process length_adjustments list, converting any ranges to random integers.
-
-        Args:
-            adjustments: List of adjustments, where each can be an int or range string
-
-        Returns:
-            List of integers with all ranges resolved to random values
-        """
-        processed = []
-        for i, adj in enumerate(adjustments):
-            try:
-                processed_val = self._parse_adjustment_value(adj)
-                processed.append(processed_val)
-            except Exception as e:
-                raise ValueError(
-                    f"Error processing length_adjustment[{i}] = {adj}: {e}") from e
-
-        print(f"Processed length adjustments: {adjustments} -> {processed}")
-        return processed
-
-    def _process_terminal_extensions(self, extensions):
-        """
-        Process terminal_extensions list, converting any ranges to random integers.
-
-        Args:
-            extensions: List of [N-terminal, C-terminal] extensions, each can be int or range string
-
-        Returns:
-            List of two integers [N-term, C-term] with ranges resolved to random values
-        """
-        if len(extensions) != 2:
-            raise ValueError(
-                "terminal_extensions must have exactly 2 values "
-                f"[N-terminal, C-terminal], got {len(extensions)}"
-            )
-
-        processed = []
-        labels = ["N-terminal", "C-terminal"]
-        for i, ext in enumerate(extensions):
-            try:
-                processed_val = self._parse_adjustment_value(ext)
-                if processed_val < 0:
-                    raise ValueError(
-                        f"{labels[i]} extension must be non-negative, got {processed_val}"
-                    )
-                processed.append(processed_val)
-            except Exception as e:
-                raise ValueError(
-                    f"Error processing terminal_extensions[{i}] ({labels[i]}): {e}") from e
-
-        print(
-            f"Processed terminal extensions: {extensions} -> {processed} "
-            f"(N-term: {processed[0]}, C-term: {processed[1]})"
-        )
-        return processed
 
 
 # BindCraft ships inter_contact_distance at 20.0. Named so the anti-hotspot resolution can

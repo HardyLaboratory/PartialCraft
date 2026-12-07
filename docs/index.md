@@ -24,7 +24,6 @@
 
 Each of these documents one feature in the depth its measurement needed.
 
-- [Terminal extensions](terminal_extensions.md)
 - [Seed sequences](seed_sequences.md)
 - [nudgeMPNN](nudgempnn.md): the developability bias on ProteinMPNN's logits
 

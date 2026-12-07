@@ -42,16 +42,21 @@ class FilterEngine:
     #: calibrated on the first, so the same structure lands either side of 0.35.
     _FREE_DIVERGENT_COLUMNS = frozenset({"Surface_Hydrophobicity"})
 
-    def __init__(self, filter_settings, failure_csv: str):
+    def __init__(self, filter_settings, failure_csv: str,
+                 n_prediction_models: int | None = None):
         """
         Initialize filter engine
 
         Args:
             filter_settings: FilterSettings object
             failure_csv: Path to failure tracking CSV
+            n_prediction_models: How many AlphaFold2 models the run validates with.
+                Filters naming a higher model index are inapplicable rather than
+                unmet, because that model never ran. None checks every filter.
         """
         self.filter_settings = filter_settings
         self.failure_csv = failure_csv
+        self.n_prediction_models = n_prediction_models
 
     def validate_filter_labels(
         self,
@@ -192,6 +197,8 @@ class FilterEngine:
 
         # Check each filter
         for label, conditions in self.filter_settings.filters.items():
+            if self._model_was_never_predicted(label):
+                continue
             # Special handling for InterfaceAAs filters
             if self._is_interface_aa_filter(label):
                 unmet = self._check_interface_aa_filter(label, conditions, mpnn_dict)
@@ -220,6 +227,24 @@ class FilterEngine:
 
         # Return True if all passed, otherwise list of failures
         return True if len(unmet_conditions) == 0 else unmet_conditions
+
+    def _model_was_never_predicted(self, label: str) -> bool:
+        """Is this a per-model filter for a model the run does not validate with?
+
+        ``generate_dataframe_labels`` emits ``1_`` to ``5_`` for every metric whatever
+        the run predicts with, and the row carries None at the positions no model
+        filled. The check below reads a missing value as unmet, which is right for a
+        metric that was attempted and failed and wrong for one that was never
+        attempted: ``use_multimer_design`` validates with two models, so the shipped
+        filter sets' thresholds on ``3_Binder_pLDDT`` and its neighbours rejected every
+        design ever scored, and nothing could be accepted at all.
+
+        A model inside the run's range whose metric is still missing keeps failing.
+        """
+        if self.n_prediction_models is None:
+            return False
+        head = label.split("_", 1)[0]
+        return head.isdigit() and int(head) > self.n_prediction_models
 
     def _is_interface_aa_filter(self, label: str) -> bool:
         """Check if filter is for InterfaceAAs"""

@@ -29,8 +29,8 @@ The JSON passed with `--settings`. Fields are the attributes of `TargetSettings`
 `lengths` (default `[]`)
 : `[min, max]`. A binder length is drawn from this range per trajectory. De novo design
   only, where it is required. The other two modes rebuild an existing chain, so their
-  length comes from `binder_chain` in the starting PDB and from `length_adjustments` and
-  `terminal_extensions`; set this key there and the run says it is ignoring it.
+  length comes from `binder_chain` in the starting PDB and from `region_lengths`; set
+  this key there and the run says it is ignoring it.
 
 `number_of_final_designs` (default `100`)
 : The run stops when this many designs have passed every filter.
@@ -64,30 +64,16 @@ The JSON passed with `--settings`. Fields are the attributes of `TargetSettings`
   region unchanged. These are lengths, not deltas: `["10-20", "30-50"]` on
   `positions: "1-20"` builds 10-20 residues before the segment and 30-50 after it.
 
-`length_adjustments` (default `null`)
-: Superseded by `region_lengths`, which cannot be combined with it. Per variable
-  region, residues to add or remove: `[0, 0, 3, 0]`. Entries may be range strings such
-  as `"5-10"` or `"-2-3"`, drawn per trajectory. Here a region counts only when its
-  side's `terminal_extensions` entry is `0`, so the entries needed change with that
-  key.
-
   The variable regions are the stretches `positions` leaves out: each gap between
-  consecutive fixed segments, plus the flank beyond the first or last segment when that
-  side's `terminal_extensions` entry is `0`. Pass the wrong number of entries and the
-  error lists the regions it found, so start from that list.
-
-`terminal_extensions` (default `null`)
-: Superseded by `region_lengths`, which cannot be combined with it. `[N_terminal,
-  C_terminal]` residues that **replace** the flank outside the first and last fixed
-  segment. A non-zero entry is refused where that flank holds residues, since it would
-  discard them. Entries may be range strings. See
-  [terminal extensions](../terminal_extensions.md).
+  consecutive fixed segments, plus the flank beyond the first and last segment. Pass the
+  wrong number of entries and the error lists the regions it found, so start from that
+  list.
 
 `mask_rebuilt_region` (default `false`)
 : Drop the input coordinates over the designable binder positions, so the rebuild is not
   templated on what was there. One array feeds both AlphaFold2's template input and the
-  distogram target, so with `terminal_extensions: [0, 0]` the mask covers the whole
-  rebuilt window.
+  distogram target. Read only when `region_lengths` is unset: naming region lengths
+  moves the run onto the resizing path, where this flag is ignored.
 
 ## Target cropping
 

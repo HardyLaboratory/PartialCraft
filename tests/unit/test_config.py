@@ -60,7 +60,7 @@ class TestDesignMode:
 
 
 class TestPartialOnlyKeys:
-    """Seven target keys reach a trajectory only in `partial` mode.
+    """Five target keys reach a trajectory only in `partial` mode.
 
     `BinderDesigner._run_trajectory_iteration` builds the TrajectorySettings from an
     explicit key list, and only its `partial` branch names these. Set one in either other
@@ -69,15 +69,13 @@ class TestPartialOnlyKeys:
     modelled. The run finished and wrote plausible rows, so the output was
     indistinguishable from the experiment that was actually asked for.
 
-    docs/ref/target-settings.md lists all seven under a heading naming redesign too, so
+    docs/ref/target-settings.md lists all five under a heading naming redesign too, so
     the docs promised they worked.
     """
 
     PARTIAL_ONLY = [
         ("target_fixed_positions", "A20-30"),
         ("region_lengths", ["10-20", 30]),
-        ("length_adjustments", [0, 3]),
-        ("terminal_extensions", ["5-10", 8]),
         ("mask_rebuilt_region", True),
         ("target_crop_pos", "A25-109"),
         ("target_crop_radius", 12.0),

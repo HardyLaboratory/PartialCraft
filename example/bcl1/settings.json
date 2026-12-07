@@ -1,0 +1,15 @@
+{
+    "design_mode": "partial",
+    "design_path": "./outputs/bcl1/",
+    "binder_name": "bcl1",
+    "starting_pdb": "./example/bcl1/bh3_2XA0.pdb",
+    "chains": "B",
+    "binder_chain": "D",
+    "target_hotspot_residues": "",
+    "number_of_final_designs": 1,
+    "positions": "D57-82",
+    "region_lengths": [
+        "10-20",
+        "10-20"
+    ]
+}

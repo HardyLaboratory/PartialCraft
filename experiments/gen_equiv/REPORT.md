@@ -287,7 +287,7 @@ the diffs are visible in this branch's commit history.
 
 ## Reproduce
 ```bash
-# Set BC_CODE_DIR to the mod-bindcraft checkout to bind-mount as /opt/BindCraft. To reproduce a
+# Set BC_CODE_DIR to the PartialCraft checkout to bind-mount as /opt/BindCraft. To reproduce a
 # specific arm, point BC_CODE_DIR at the corresponding code: the original (functions/), the unfixed
 # refactor, or the fixed refactor (this branch).
 sbatch experiments/gen_equiv/run_equiv.sbatch       # ref1, ref2 (refactored) + orig1 (original), seed 42

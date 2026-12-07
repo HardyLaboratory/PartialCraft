@@ -25,21 +25,24 @@ the ranges are residue numbers, not positional indices.
 ## Loop lengths
 
 The loops are whatever `positions` leaves out, so nothing lists them separately.
-`length_adjustments` is what sets how long they come out.
+`region_lengths` is what sets how long they come out.
 
-### `length_adjustments` (list, optional)
+### `region_lengths` (list, optional)
 
-One entry per variable region: the residues to add or remove there.
+One entry per variable region, N to C: the length that region should have in the binder
+that gets built.
 
-- Format: `[delta1, delta2, ...]`
-- Example: `[0, 0, 3, 0]` lengthens the third region by three; `-2` would shorten one
-- A range string draws a fresh value every trajectory: `["5-10", 0, 0, 0]`
-- Omit the key and every loop is rebuilt at the length the input gave it
+- Format: `[length1, length2, ...]`
+- Example: `[0, 5, 14, 0]` holds both flanks closed and rebuilds two gaps at 5 and 14
+- A range string draws a fresh value every trajectory: `["10-20", 0, 0, 0]`
+- `null` leaves a region at the length the input gave it
+- Omit the key and every region keeps its input length
 
-The variable regions are each gap between consecutive fixed segments, plus the flank
-beyond the first or last segment when that side's `terminal_extensions` entry is `0`. Give
-the wrong number of entries and the run stops and lists the regions it found, so start
-from that list rather than counting by hand.
+These are lengths, not deltas, so nothing has to be worked out against the input. The
+variable regions are each gap between consecutive fixed segments, plus one flank at each
+end, so N fixed segments always leave N+1 regions. Give the wrong number of entries and
+the run stops and lists the regions it found, so start from that list rather than counting
+by hand.
 
 ## Example 1: hold the motif, rebuild the rest
 
@@ -61,9 +64,9 @@ Seven segments stay. The six gaps between them are rebuilt, each at its input le
 
 ## Example 2: lengthen one loop
 
-The same binder, assuming `positions` reaches both ends of the chain so the internal gaps
-are the only variable regions. Three segments leave two gaps, so `length_adjustments`
-takes two entries.
+The same binder with three fixed segments, which leave four variable regions: a flank at
+each end and the two gaps between the segments. `positions` reaches both ends of the
+chain, so both flanks are held at 0.
 
 ```json
 {
@@ -76,20 +79,19 @@ takes two entries.
     "design_mode": "partial",
     "binder_chain": "A",
     "positions": "1-40,46-81,91-203",
-    "length_adjustments": [5, "2-6"]
+    "region_lengths": [0, 10, "11-15", 0]
 }
 ```
 
-The first gap grows by five. The second grows by two to six residues, redrawn per
-trajectory, which is how you sample loop lengths rather than fixing one.
+The first gap is rebuilt at ten residues, up from the five the input gave it. The second
+is drawn between eleven and fifteen per trajectory, which is how you sample loop lengths
+rather than fixing one.
 
 ## Growing past the ends
 
-`length_adjustments` only resizes regions the input already has. To add residues before the
-first fixed segment or after the last, use `terminal_extensions`; see
-[terminal_extensions.md](../docs/terminal_extensions.md). Note that an extension replaces
-the flank outside the outermost segment rather than adding to it, so the run refuses a
-combination that would discard residues.
+A flank the input chain does not have is a region of length 0, so the same key grows a new
+terminus: name the whole chain in `positions` and give each flank a length. That is how a
+peptide becomes a folded binder.
 
 This mode needs no `lengths`. The binder's length follows from the input chain and the
 settings above, and the pipeline works it out before the trajectory starts, names the
@@ -107,7 +109,7 @@ python bindcraft_refactored.py --settings settings_target/your_config.json
 Two lines confirm what was picked up:
 
 - `Using positions from settings: positions='...'`
-- `Using length adjustments: [...]`
+- `Using region lengths: [...]`
 
 The second appears only when the key is set. If you expected it and it is absent, the key
 did not reach the run.
@@ -115,5 +117,10 @@ did not reach the run.
 ## Removed keys
 
 `loops` and `order` used to be accepted here. Nothing ever read them, so a file that set
-them described a topology the run did not build. Both are now refused with a message
-naming what to use instead.
+them described a topology the run did not build.
+
+`length_adjustments` and `terminal_extensions` sized the same regions in deltas rather
+than lengths. `region_lengths` says everything they said and resizes a flank that holds
+residues, which an extension refused to do rather than discard it.
+
+All four are refused with a message naming what to use instead.
