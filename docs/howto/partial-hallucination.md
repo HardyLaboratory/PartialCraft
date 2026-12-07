@@ -30,8 +30,16 @@ otherwise.
 "positions": "1-9,11-20,24-40,46-48,57-81,91-175,186-203"
 ```
 
-The segments named here keep their exact input sequence. That is what "the motif was
-retained" means; backbone RMSD to the input is descriptive and does not establish it.
+The segments named here keep their exact input sequence when `fix_seq` is on. That is
+what "the motif was retained" means; backbone RMSD to the input is descriptive and does
+not establish it.
+
+`fix_seq` is off by default. Without it AlphaFold2 holds these segments in place and
+still redesigns what they are, so the shape is kept and the identity is not. Every
+shipped partial config sets it, which is why this bites hand-written files rather than
+the examples. Set it whenever the supplied sequence is the point. Leave it off only for
+fold-conditioned design, where the backbone is what you are borrowing and the residues
+are free.
 
 
 
@@ -137,3 +145,14 @@ artifact is the thing under test, not an established fact.
 
 ProteinMPNN withholds motif positions, and `src/scoring/motif_fidelity.py` measures what
 survived. Read it rather than assuming.
+
+"Withheld" means ProteinMPNN is told not to change those positions. It is not told what
+they ought to be. It reads the residue to keep from the trajectory PDB, the only
+structure it is given, so it holds whatever the trajectory ended up with. With `fix_seq`
+off that is not what you supplied, and the motif comes back changed while the
+`Fixing motif residues:` line still lists every position.
+
+`mpnn_fix_interface` does not change this. It adds the interface residues to the same
+withheld set, and the motif is withheld either way, so neither setting reaches back to
+the sequence you supplied. Only `fix_seq` does, by keeping the trajectory's motif equal
+to it in the first place.

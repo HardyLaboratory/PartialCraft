@@ -1,0 +1,15 @@
+{
+    "design_mode": "partial",
+    "design_path": "./outputs/wdr5_mll1/",
+    "binder_name": "wdr5_mll1",
+    "starting_pdb": "./example/wdr5_mll1/wdr5_mll1.pdb",
+    "chains": "A",
+    "binder_chain": "B",
+    "target_hotspot_residues": "A260,A191,A133,A149",
+    "number_of_final_designs": 1,
+    "positions": "B3763-3769",
+    "region_lengths": [
+        "10-40",
+        "10-40"
+    ]
+}

@@ -1,0 +1,15 @@
+{
+    "design_mode": "partial",
+    "design_path": "./outputs/mcl1_bim/",
+    "binder_name": "mcl1_bim",
+    "starting_pdb": "./example/mcl1_bim/mcl1_bim.pdb",
+    "chains": "A",
+    "binder_chain": "B",
+    "target_hotspot_residues": "A224,A249,A253,A263",
+    "number_of_final_designs": 1,
+    "positions": "B55-69",
+    "region_lengths": [
+        "10-40",
+        "10-40"
+    ]
+}

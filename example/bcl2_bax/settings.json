@@ -1,0 +1,15 @@
+{
+    "design_mode": "partial",
+    "design_path": "./outputs/bcl2_bax/",
+    "binder_name": "bcl2_bax",
+    "starting_pdb": "./example/bcl2_bax/bcl2_bax.pdb",
+    "chains": "A",
+    "binder_chain": "B",
+    "target_hotspot_residues": "A112,A118,A107,A146",
+    "number_of_final_designs": 1,
+    "positions": "B57-71",
+    "region_lengths": [
+        "10-40",
+        "10-40"
+    ]
+}

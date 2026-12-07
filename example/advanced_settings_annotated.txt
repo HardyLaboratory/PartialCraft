@@ -1,0 +1,190 @@
+advanced settings, annotated for partial design
+===============================================
+
+The settings below are the ones worth a decision when you rebuild part of an existing
+binder around a fixed motif. Values are this example's. Keys this file does not mention
+are housekeeping: what gets saved, zipped or deleted, and tuning that behaves the same
+in partial design as anywhere else. The first section is important for what is retained during a design.
+
+
+Decides whether your motif survives
+-----------------------------------
+fix_seq = true
+    Holds the sequence of the residues `positions` names, not only their shape.
+    Off, AlphaFold2 pins them in place and still redesigns what they are, and
+    ProteinMPNN then keeps whatever the trajectory produced rather than what you
+    supplied. Measured on a 20-residue motif: off, every residue was replaced.
+    Set it for any graft where the supplied sequence is the point. Leave it off
+    only for fold-conditioned design, where you want the backbone and the
+    residues are free.
+
+enable_mpnn = true
+    Runs ProteinMPNN over the finished trajectory to redesign the sequence.
+    Motif positions are always withheld from that redesign. Withheld means
+    ProteinMPNN is told not to change them -- it reads the residue to keep from
+    the trajectory, so it preserves the trajectory's motif, not the input's.
+
+mpnn_fix_interface = false
+    Also withholds the interface residues from redesign. It does not touch the
+    motif, which is withheld either way, so it is not the setting that protects
+    a graft.
+
+use_wt_for_logit_init = true
+    Starts the sequence logits at the input residues instead of a random draw.
+    On the partial path it needs fix_seq: the record it reads is written only
+    when fix_seq is on, so switched on alone it does nothing and says nothing.
+
+
+How much the rebuilt region is told about the input
+---------------------------------------------------
+rm_binder_seq_design = true
+    Hides the binder's own template sequence from the design model. Only the
+    partial and binder-redesign paths pass this; de novo design does not.
+
+rm_binder_sc_design = true
+    Hides the binder's template side chains from the design model.
+
+rm_template_seq_design = false
+    Hides the target's template sequence during design.
+
+rm_template_sc_design = false
+    Hides the target's template side chains during design.
+
+rm_template_seq_predict = false
+    The same, for the validation prediction.
+
+rm_template_sc_predict = false
+    The same, for the validation prediction.
+
+
+How many attempts you get
+-------------------------
+max_trajectories = 1
+    false means keep going until number_of_final_designs pass the filters. A
+    small number is a smoke setting: one trajectory will not pass the default
+    filters, because the workflow is to generate many and let filters select.
+
+enable_rejection_check = true
+    Stops a run whose acceptance rate is too low to be worth the allocation.
+
+acceptance_rate = 0.01
+    The rate below which that check gives up.
+
+start_monitoring = 600
+    Trajectories to run before the check starts judging.
+
+
+The optimisation schedule
+-------------------------
+design_algorithm = "4stage"
+    Partial design accepts 4stage, greedy and mcmc.
+
+soft_iterations = 10
+    Stage 1, logits over a relaxed sequence space.
+
+temporary_iterations = 10
+    Stage 2, softmax.
+
+hard_iterations = 10
+    Stage 3, one-hot.
+
+greedy_iterations = 5
+    Stage 4, PSSM semi-greedy mutation.
+
+greedy_percentage = 1
+    Fraction of positions the greedy stage may mutate at once.
+
+num_recycles_design = 1
+    AlphaFold2 recycles while designing. Higher costs time.
+
+num_recycles_validation = 3
+    Recycles for the scoring prediction.
+
+optimise_beta = true
+    Extra handling where the design turns out beta-rich.
+
+
+What the loss rewards
+---------------------
+weights_plddt = 0.1
+    Confidence in the binder's own fold.
+
+weights_pae_intra = 0.4
+    Internal positional error of the binder.
+
+weights_pae_inter = 0.1
+    Positional error across the interface: the binding term.
+
+weights_con_intra = 1.0
+    Contacts inside the binder.
+
+weights_con_inter = 1.0
+    Contacts across the interface.
+
+weights_iptm = 0.05
+    Interface pTM, with use_i_ptm_loss.
+
+weights_rg = 0.3
+    Radius of gyration, with use_rg_loss. Keeps a design compact.
+
+weights_helicity = -0.3
+    Negative values favour helix. A grafted helix often wants this left alone,
+    since the motif already fixes the local structure.
+
+weights_termini_loss = 0.1
+    Pulls the termini together, with use_termini_distance_loss.
+
+inter_contact_distance = 20.0
+    Angstrom cutoff counting an interface contact.
+
+intra_contact_distance = 14.0
+    Angstrom cutoff counting an internal contact.
+
+
+Sequence constraints
+--------------------
+omit_AAs = ""
+    Amino acids ProteinMPNN may not use. Empty allows all twenty.
+
+force_reject_AA = false
+    Reject a design outright if an omitted residue appears.
+
+num_seqs = 20
+    Sequences ProteinMPNN samples per trajectory.
+
+max_mpnn_sequences = 2
+    How many of those go on to be predicted and scored.
+
+sampling_temp = 0.1
+    ProteinMPNN sampling temperature. Lower is more conservative.
+
+mpnn_weights = "soluble"
+    Which ProteinMPNN weights to load, e.g. soluble.
+
+
+Paths, which are environment-specific
+-------------------------------------
+af_params_dir = ""
+    Empty resolves against the install. A container bind mount such as
+    /af2params belongs in the job script, not in a shipped example.
+
+dssp_path = ""
+    Empty resolves against the install.
+
+dalphaball_path = ""
+    Empty resolves against the install. In a container this binary may need the
+    image's conda lib directory on LD_LIBRARY_PATH or PyRosetta cannot exec it.
+
+
+Not discussed above (26 keys)
+----------------------------
+
+  use_multimer_design           sample_models                 predict_initial_guess
+  predict_bigbang               save_design_animations        save_design_trajectory_plots
+  intra_contact_number          inter_contact_number          random_helicity
+  use_i_ptm_loss                use_rg_loss                   use_termini_distance_loss
+  use_sidechains                backbone_noise                model_path
+  save_mpnn_fasta               optimise_beta_extra_soft      optimise_beta_extra_temp
+  optimise_beta_recycles_design optimise_beta_recycles_valid  remove_unrelaxed_trajectory
+  remove_unrelaxed_complex      remove_binder_monomer         zip_animations
+  zip_plots                     save_trajectory_pickle

@@ -1,0 +1,15 @@
+{
+    "design_mode": "partial",
+    "design_path": "./outputs/psd95_cript/",
+    "binder_name": "psd95_cript",
+    "starting_pdb": "./example/psd95_cript/psd95_cript.pdb",
+    "chains": "A",
+    "binder_chain": "B",
+    "target_hotspot_residues": "A372,A380,A326,A327",
+    "number_of_final_designs": 1,
+    "positions": "B5-9",
+    "region_lengths": [
+        "20-80",
+        0
+    ]
+}
