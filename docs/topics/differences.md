@@ -19,7 +19,7 @@ columns, and a test asserts exactly which ones, so the two cannot drift apart un
 ## Design modes that start from an existing binder
 
 Stock BindCraft designs de novo. This fork adds `partial` and `binder_redesign`, with
-`positions`, `length_adjustments`, `terminal_extensions` and `mask_rebuilt_region`. See
+`positions`, `region_lengths` and `mask_rebuilt_region`. See
 [design modes](design-modes.md).
 
 ## Target cropping

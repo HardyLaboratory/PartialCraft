@@ -2,8 +2,8 @@
 
 Partial hallucination and binder redesign do not design to a requested length. They
 rebuild an existing chain, so the length follows from the input PDB, the fixed
-``positions``, and any ``region_lengths``, ``length_adjustments`` or
-``terminal_extensions`` drawn for the trajectory. ``lengths`` described none of that,
+``positions``, and any ``region_lengths`` drawn for the trajectory. ``lengths``
+described none of that,
 yet it named every trajectory: a file
 could be called ``_l180_`` while holding a 203-residue binder, and the greedy mutation
 count was scaled from the same fiction.
@@ -120,9 +120,9 @@ def _prep_globals(mapping):
 class TestResolveBinderLenSeesRegionLengths:
     """The name and prep have to agree about every setting that resizes the binder.
 
-    ``region_lengths`` never reached this function. With the other two unset it returned
-    the input chain's length, the trajectory was named for that, and prep then built the
-    length ``region_lengths`` asked for -- which the generator refuses.
+    ``region_lengths`` never reached this function, so it returned the input chain's
+    length, the trajectory was named for that, and prep then built the length
+    ``region_lengths`` asked for -- which the generator refuses.
     """
 
     @staticmethod
@@ -162,9 +162,4 @@ class TestDerivedBinderLength:
         return calls[0]
 
     def test_region_lengths_are_forwarded(self):
-        assert self._forwarded(None, None, [19, 30])["region_lengths"] == [19, 30]
-
-    def test_the_other_two_are_still_forwarded(self):
-        got = self._forwarded([0, 3], [5, 8])
-        assert got["length_adjustments"] == [0, 3]
-        assert got["terminal_extensions"] == [5, 8]
+        assert self._forwarded([19, 30])["region_lengths"] == [19, 30]

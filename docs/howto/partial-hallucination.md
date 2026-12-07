@@ -69,10 +69,6 @@ The binder the trajectory builds may be longer or shorter than the input chain, 
 the pipeline carries the built length forward. The `lengths` key still describes the
 input.
 
-`length_adjustments` and `terminal_extensions` do the same job in deltas, and setting
-either alongside `region_lengths` is refused. See
-[target settings](../ref/target-settings.md).
-
 ## 5. Decide whether to crop the target
 
 `target_crop_pos` or `target_crop_radius` removes distal target residues from the model.

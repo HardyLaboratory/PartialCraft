@@ -172,3 +172,53 @@ class TestTheFreeScorerCanAnswer:
         assert "dG" in message and "Binder_Energy_Score" in message
         # Counted per column, not per key: 1_dG and Average_dG are one problem.
         assert message.startswith("2 filter column(s)")
+
+
+class TestPerModelFiltersAndTheModelsActuallyRun:
+    """A threshold on a model the run never validates with cannot be met.
+
+    ``generate_dataframe_labels`` emits ``1_`` to ``5_`` for every metric whatever the
+    run predicts with, and the design row carries None wherever no model filled it.
+    ``check_filters`` reads a missing value as unmet, which is right for a metric that
+    was attempted and came back empty. But ``use_multimer_design`` validates with two
+    models and every shipped advanced config sets it, so the shipped thresholds on
+    ``3_Binder_pLDDT`` and its two neighbours rejected every design ever scored. Three
+    systems produced 405 designs between them and not one could be accepted, whatever
+    its quality.
+    """
+
+    FILTERS = {
+        "1_Binder_pLDDT": {"threshold": 0.8, "higher": True},
+        "2_Binder_pLDDT": {"threshold": 0.8, "higher": True},
+        "3_Binder_pLDDT": {"threshold": 0.8, "higher": True},
+    }
+    LABELS = ["1_Binder_pLDDT", "2_Binder_pLDDT", "3_Binder_pLDDT"]
+    ROW = [0.9, 0.9, None]          # models 1 and 2 measured and good; 3 never ran
+
+    def _check(self, n, row=None):
+        return FilterEngine(
+            SimpleNamespace(filters=self.FILTERS), "unused.csv",
+            n_prediction_models=n).check_filters(self.ROW if row is None else row,
+                                                 self.LABELS)
+
+    def test_a_two_model_run_accepts_it(self):
+        assert self._check(2) is True
+
+    def test_a_five_model_run_still_refuses_it(self):
+        """There the metric should exist, so its absence is a real failure."""
+        assert self._check(5) == ["3_Binder_pLDDT"]
+
+    def test_an_engine_told_nothing_keeps_the_old_behaviour(self):
+        assert self._check(None) == ["3_Binder_pLDDT"]
+
+    def test_a_model_inside_the_range_still_has_to_report(self):
+        """Only the models beyond the run's range are excused."""
+        assert self._check(2, row=[0.9, None, None]) == ["2_Binder_pLDDT"]
+
+    def test_an_averaged_filter_is_never_excused(self):
+        got = FilterEngine(
+            SimpleNamespace(filters={"Average_Binder_pLDDT": {"threshold": 0.8,
+                                                              "higher": True}}),
+            "unused.csv", n_prediction_models=2).check_filters(
+                [None], ["Average_Binder_pLDDT"])
+        assert got == ["Average_Binder_pLDDT"], "Average_ carries no model index"

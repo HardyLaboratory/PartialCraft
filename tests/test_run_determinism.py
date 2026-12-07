@@ -51,7 +51,7 @@ def _keep_the_global_generator():
 
 # ------------------------------------------------- the binder's shape (settings.py)
 
-def test_length_adjustments_come_from_the_generator_they_are_given():
+def test_region_lengths_come_from_the_generator_they_are_given():
     """The defect: same run_seed, same design name, different binder."""
     values = ["1-4", "1-4", "5-12"]
     first = TrajectorySettings.resolve_adjustments(values, np.random.RandomState(42))
@@ -60,7 +60,7 @@ def test_length_adjustments_come_from_the_generator_they_are_given():
     assert all(isinstance(v, int) for v in first)
 
 
-def test_terminal_extensions_resolve_the_same_way():
+def test_a_two_region_list_resolves_the_same_way():
     values = ["5-10", "8-12"]
     assert (TrajectorySettings.resolve_adjustments(values, np.random.RandomState(7))
             == TrajectorySettings.resolve_adjustments(values, np.random.RandomState(7)))
@@ -96,9 +96,9 @@ def test_the_design_loop_resolves_them_against_the_run_generator():
     calls = [n for n in ast.walk(fn)
              if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)
              and n.func.attr == "resolve_adjustments"]
-    assert len(calls) == 3, (
-        "region_lengths, length_adjustments and terminal_extensions must all be "
-        "resolved in the design loop, where the run generator is in scope")
+    assert len(calls) == 1, (
+        "region_lengths must be resolved in the design loop, where the run generator "
+        "is in scope")
     for call in calls:
         assert any(isinstance(a, ast.Name) and a.id == "rng" for a in call.args), (
             "resolve_adjustments must be given the run generator")

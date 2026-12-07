@@ -276,7 +276,11 @@ class BinderDesigner:
         DataFrameManager.generate_filter_pass_csv(self.failure_csv, self.file_paths['filters'])
 
         # Initialize filter engine
-        self.filter_engine = FilterEngine(self.settings.filters, self.failure_csv)
+        self.filter_engine = FilterEngine(
+            self.settings.filters, self.failure_csv,
+            # Thresholds on a model this run does not validate with cannot be met and
+            # must not be read as unmet.
+            n_prediction_models=len(self.prediction_models))
         self.filter_engine.validate_filter_labels(
             self.design_labels, self.settings.advanced.use_pyrosetta
         )
@@ -425,14 +429,13 @@ class BinderDesigner:
             )
         )
 
-    def _derived_binder_length(self, length_adjustments, terminal_extensions,
-                               region_lengths=None):
+    def _derived_binder_length(self, region_lengths=None):
         """The binder length this trajectory will build, for the design name.
 
         Partial hallucination and binder redesign do not design to a requested length: they
         rebuild an existing chain, so the length follows from the input PDB, the fixed
-        `positions`, and any `region_lengths`, `length_adjustments` or
-        `terminal_extensions` drawn for this trajectory. The name needs it before any
+        `positions`, and any `region_lengths` drawn for this trajectory. The name
+        needs it before any
         AlphaFold2 parameters are loaded, because the resume check and the concurrent-job
         claim both key on the name -- so this repeats the prep computation, and the
         generator refuses a trajectory whose built length disagrees.
@@ -450,8 +453,6 @@ class BinderDesigner:
             target_chain=target.chains,
             binder_chain=target.binder_chain,
             binder_fixed_pos=binder_fixed_pos_spec(target.positions, target.binder_chain),
-            length_adjustments=length_adjustments,
-            terminal_extensions=terminal_extensions,
             region_lengths=region_lengths,
         )
 
@@ -494,18 +495,13 @@ class BinderDesigner:
         # the binder's shape outside everything run_seed makes reproducible. Drawn once and
         # carried: a range drawn a second time gives the generator a different shape from
         # the one the name was built from, and it refuses a length that disagrees.
-        region_lengths = length_adjustments = terminal_extensions = None
+        region_lengths = None
         if self.binding_mode == 'partial':
-            length_adjustments = TrajectorySettings.resolve_adjustments(
-                getattr(self.settings.target, 'length_adjustments', None), rng)
-            terminal_extensions = TrajectorySettings.resolve_adjustments(
-                getattr(self.settings.target, 'terminal_extensions', None), rng)
             region_lengths = TrajectorySettings.resolve_adjustments(
                 getattr(self.settings.target, 'region_lengths', None), rng)
 
         if length is None:
-            length = self._derived_binder_length(length_adjustments, terminal_extensions,
-                                                 region_lengths)
+            length = self._derived_binder_length(region_lengths)
 
         # Generate design name
         design_name = f"{self.settings.target.binder_name}_l{length}_s{seed}"
@@ -542,8 +538,6 @@ class BinderDesigner:
                 'binder_chain': self.settings.target.binder_chain,
                 'target_fixed_positions': self.settings.target.target_fixed_positions,
                 'region_lengths': region_lengths,
-                'length_adjustments': length_adjustments,
-                'terminal_extensions': terminal_extensions,
                 'mask_rebuilt_region': getattr(self.settings.target, 'mask_rebuilt_region', False),
                 # This dict is an explicit key list, not a copy of the target settings: a field
                 # added to TargetSettings and read off trajectory_settings is None here unless it

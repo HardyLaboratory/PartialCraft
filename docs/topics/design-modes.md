@@ -24,13 +24,11 @@ rather than rebuilding the whole binder.
 | `binder_chain` | The chain in `starting_pdb` that is the existing binder. |
 | `positions` | Comma-separated residue ranges held fixed, in the input PDB's numbering. |
 | `region_lengths` | How long each variable region should be, N to C. One entry per region: `positions` leaves one between each pair of fixed segments plus one at each end. Entries may be ranges; `null` keeps a region as it is. |
-| `length_adjustments` | Superseded by `region_lengths`. Per variable region, how many residues to add or remove. Entries may be ranges. |
-| `terminal_extensions` | Superseded by `region_lengths`. `[N_terminal, C_terminal]` residues replacing the flank outside the first and last fixed segment. Entries may be ranges. |
 | `mask_rebuilt_region` | Drop the input coordinates over the rebuilt positions, so the design is not templated on what was there. |
 | `target_crop_pos`, `target_crop_radius` | Remove distal target residues from the model. |
 
 The loops are whatever `positions` leaves out, so no key lists them and none needs to.
-`length_adjustments` is how their lengths are set.
+`region_lengths` is how their lengths are set.
 
 The binder's length follows from all of this rather than being asked for, so `lengths` is
 not read. The loop works the length out before the trajectory starts and names the
@@ -40,9 +38,10 @@ trajectory with it.
 sequence. Backbone RMSD to the input is descriptive; it is not what "the motif was
 retained" means.
 
-`mask_rebuilt_region` is worth understanding before use: one array feeds both AlphaFold2's
-template input and the distogram target, so with `terminal_extensions: [0, 0]` the mask
-covers the rebuilt window and there is nothing left to rebuild.
+`mask_rebuilt_region` is read only when `region_lengths` is unset: naming region
+lengths moves the run onto the resizing path, where the flag is ignored, so it applies to
+a rebuild that keeps the input length. One array feeds both AlphaFold2's template input
+and the distogram target.
 
 Three loss terms exist only on this path: `use_clash_repulsion_loss`,
 `use_target_exclusion_loss` and `use_target_anchor_loss`. See

@@ -1,8 +1,7 @@
 """The index arithmetic that decides which residues a partial design keeps.
 
 ``calculate_variable_region_mapping`` maps the fixed positions of an input binder onto
-the binder actually built when ``length_adjustments`` or ``terminal_extensions`` change
-its size. Nothing exercised it before: ``tests/test_run_determinism.py`` is the only other
+the binder actually built when ``region_lengths`` changes its size. Nothing exercised it before: ``tests/test_run_determinism.py`` is the only other
 suite that mentions those settings, and it asserts that one seed reproduces itself, which
 a consistently wrong mapping satisfies.
 
@@ -31,10 +30,9 @@ BINDER_LEN = 60
 MOTIF = list(range(20, 30))          # an interior motif, positions 20-29
 
 
-def _map(binder_len, fixed, adjustments=None, extensions=None, region_lengths=None):
+def _map(binder_len, fixed, region_lengths=None):
     return calculate_variable_region_mapping(
-        binder_len, {"pos": np.array(fixed)}, adjustments, extensions,
-        region_lengths=region_lengths)
+        binder_len, {"pos": np.array(fixed)}, region_lengths=region_lengths)
 
 
 def test_no_adjustment_is_the_identity():
@@ -44,16 +42,16 @@ def test_no_adjustment_is_the_identity():
     assert list(result["fixed_positions_old"]) == MOTIF
 
 
-def test_asking_for_zero_change_also_leaves_the_length_alone():
-    result = _map(BINDER_LEN, MOTIF, [0, 0], [0, 0])
+def test_restating_every_region_at_its_input_length_leaves_the_length_alone():
+    result = _map(BINDER_LEN, MOTIF, region_lengths=[20, 30])
     assert result["new_binder_len"] == BINDER_LEN
     assert list(result["fixed_positions_new"]) == MOTIF
 
 
 def test_growing_a_middle_loop_shifts_only_the_motif_after_it():
-    """Two motifs at 10-19 and 40-49; the gap between them grows by 3."""
+    """Two motifs at 10-19 and 40-49; the gap between them grows from 20 to 23."""
     fixed = list(range(10, 20)) + list(range(40, 50))
-    result = _map(BINDER_LEN, fixed, [0, 3, 0], [0, 0])
+    result = _map(BINDER_LEN, fixed, region_lengths=[10, 23, 10])
 
     assert result["new_binder_len"] == BINDER_LEN + 3
     new = list(result["fixed_positions_new"])
@@ -62,8 +60,8 @@ def test_growing_a_middle_loop_shifts_only_the_motif_after_it():
 
 
 def test_a_peptide_whose_motif_is_the_whole_chain_grows_at_both_ends():
-    """The documented use of terminal_extensions: grow a peptide into a folded binder."""
-    result = _map(10, list(range(10)), None, [5, 8])
+    """The motivating case: grow a peptide into a folded binder."""
+    result = _map(10, list(range(10)), region_lengths=[5, 8])
 
     assert result["new_binder_len"] == 10 + 5 + 8
     # The peptide keeps its own order, sitting after the 5 new N-terminal residues.
@@ -72,56 +70,20 @@ def test_a_peptide_whose_motif_is_the_whole_chain_grows_at_both_ends():
 
 
 # Two interior motifs leave three variable regions: before the first, between them, and
-# after the last. `length_adjustments` carries one entry per region, and the function
-# already rejects a mismatched count with a message naming the regions it expected.
+# after the last. `region_lengths` carries one entry per region, and the function rejects
+# a mismatched count with a message naming the regions it expected.
 @pytest.mark.parametrize(
-    ("adjustments", "extensions"),
-    [([0, 0, 0], [0, 0]), ([0, 3, 0], [0, 0]), ([2, 3, 4], [0, 0]), (None, None)],
+    "region_lengths",
+    [[10, 20, 10], [10, 23, 10], [12, 23, 14], [0, 0, 0], None],
 )
-def test_fixed_positions_always_land_inside_the_binder_that_is_built(
-    adjustments, extensions
-):
+def test_fixed_positions_always_land_inside_the_binder_that_is_built(region_lengths):
     fixed = list(range(10, 20)) + list(range(40, 50))
-    result = _map(BINDER_LEN, fixed, adjustments, extensions)
+    result = _map(BINDER_LEN, fixed, region_lengths)
 
     new = np.asarray(result["fixed_positions_new"])
     assert len(new) == len(fixed), "every fixed position must survive the remap"
     assert new.min() >= 0
     assert new.max() < result["new_binder_len"]
-
-
-def test_an_extension_that_would_discard_a_flank_is_refused():
-    """An extension replaces the flank outside the outermost fixed segment.
-
-    With an interior motif that silently returned a binder SHORTER than the input (23
-    residues from a 60-mer asked to grow by 13), while the documentation promises the
-    built binder is longer than the input chain.
-    """
-    with pytest.raises(ValueError) as excinfo:
-        _map(BINDER_LEN, MOTIF, None, [5, 8])
-
-    message = str(excinfo.value)
-    assert "would discard" in message
-    assert "positions" in message, "the error has to say what to change"
-
-
-@pytest.mark.parametrize("extensions", ([5, 0], [0, 8]))
-def test_one_sided_extensions_are_refused_for_the_side_that_would_be_discarded(extensions):
-    with pytest.raises(ValueError):
-        _map(BINDER_LEN, MOTIF, None, extensions)
-
-
-def test_an_extension_on_a_terminus_the_motif_already_reaches_is_allowed():
-    """Motif runs to the C terminus, so only the N-terminal flank exists; extend C only."""
-    fixed = list(range(20, BINDER_LEN))
-    result = _map(BINDER_LEN, fixed, None, [0, 8])
-    assert result["new_binder_len"] == BINDER_LEN + 8
-
-
-def test_a_delta_larger_than_its_region_is_refused():
-    """It used to invert the region and return a shorter binder, motif misplaced."""
-    with pytest.raises(ValueError, match="shorter than nothing"):
-        _map(BINDER_LEN, MOTIF, [0, -34], [0, 0])
 
 
 # ----------------------------------------------------------------- region_lengths
@@ -163,17 +125,8 @@ def test_a_region_length_of_none_leaves_that_region_alone():
     assert list(result["fixed_positions_new"]) == MOTIF, "the N flank did not move"
 
 
-def test_it_says_the_same_thing_as_a_terminal_extension():
-    """A peptide whose motif is the whole chain: the numbers carry over unchanged."""
-    extended = _map(10, list(range(10)), None, [5, 8])
-    absolute = _map(10, list(range(10)), region_lengths=[5, 8])
-
-    assert absolute["new_binder_len"] == extended["new_binder_len"] == 23
-    assert list(absolute["fixed_positions_new"]) == list(extended["fixed_positions_new"])
-
-
-def test_it_builds_what_the_extensions_refuse():
-    """The case the superseded keys reject, stated as two lengths instead."""
+def test_an_interior_motif_may_shrink_both_flanks():
+    """A flank that holds residues is resized, not discarded."""
     result = _map(BINDER_LEN, MOTIF, region_lengths=[5, 8])
     assert result["new_binder_len"] == 5 + 10 + 8
     assert list(result["fixed_positions_new"]) == list(range(5, 15))
@@ -201,9 +154,3 @@ def test_a_negative_region_length_is_refused():
         _map(BINDER_LEN, MOTIF, region_lengths=[15, -1])
 
 
-@pytest.mark.parametrize(
-    ("adjustments", "extensions"), [([0, 0], None), (None, [0, 0])])
-def test_mixing_the_two_spellings_is_refused(adjustments, extensions):
-    """They count the regions differently, so a config setting both is ambiguous."""
-    with pytest.raises(ValueError, match="cannot be combined"):
-        _map(BINDER_LEN, MOTIF, adjustments, extensions, region_lengths=[15, 15])

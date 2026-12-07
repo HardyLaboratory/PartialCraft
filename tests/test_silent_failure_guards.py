@@ -61,7 +61,7 @@ def test_an_empty_settings_dict_still_loads():
 def test_a_retired_target_key_is_refused_and_names_its_replacement(key, value):
     """Both reached TrajectorySettings and were never read again, so a file setting
     them described a topology the run did not build."""
-    with pytest.raises(ValueError, match=r"length_adjustments|positions"):
+    with pytest.raises(ValueError, match=r"region_lengths|positions"):
         TargetSettings.from_dict({**MINIMAL_TARGET, key: value})
 
 
@@ -78,9 +78,9 @@ def test_the_target_rejection_suggests_the_key_that_was_meant():
 def test_a_valid_target_settings_dict_still_loads():
     settings = TargetSettings.from_dict(
         {**MINIMAL_TARGET, "design_mode": "partial", "binder_chain": "A",
-         "positions": "1-9,11-20", "length_adjustments": [2]})
+         "positions": "1-9,11-20", "region_lengths": [2, 3, 4]})
     assert settings.positions == "1-9,11-20"
-    assert settings.length_adjustments == [2]
+    assert settings.region_lengths == [2, 3, 4]
 
 
 # ------------------------------- a failed measurement averaged as a perfect score

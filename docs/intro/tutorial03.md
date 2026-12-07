@@ -55,11 +55,6 @@ These are lengths, not deltas, so nothing has to be worked out against the input
 region the input does not have is one of length 0, which is what grows a peptide into
 a folded binder: name the whole peptide in `positions` and give both flanks a length.
 
-Two older keys say the same things in deltas and cannot be combined with
-`region_lengths`: `length_adjustments` adjusts each region by so many residues, and
-`terminal_extensions` replaces the flank outside the first and last segment. See
-[terminal extensions](../terminal_extensions.md).
-
 The binder the trajectory builds is therefore a different length from the chain it started
 from. The pipeline works that length out before the trajectory starts, names the
 trajectory with it, and carries it forward to the validation model. There is no length to

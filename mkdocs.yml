@@ -59,7 +59,6 @@ nav:
       - What a run writes: docs/topics/outputs.md
       - Differences from BindCraft: docs/topics/differences.md
   - Feature notes:
-      - Terminal extensions: docs/terminal_extensions.md
       - Seed sequences: docs/seed_sequences.md
       - nudgeMPNN: docs/nudgempnn.md
   - How-to guides:

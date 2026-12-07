@@ -415,8 +415,6 @@ class _af_prep:
                           ignore_missing=True,
                           redesign=True,
                           region_lengths=None,       # Absolute length of each variable region, N to C [15, 40]
-                          length_adjustments=None,   # Superseded by region_lengths [0,0,3,0]
-                          terminal_extensions=None,  # Superseded by region_lengths [5, 8]
                           mask_rebuilt_region=False, # drop input coordinates over designable positions
                           target_crop_pos=None,      # target residues to keep in the model, e.g. "A25-109"
                           target_crop_radius=None,   # or: keep target residues within this many A of the binder
@@ -508,19 +506,11 @@ class _af_prep:
           binder_pos_info_relative = {"pos": binder_fixed_indices_relative}
 
       # 3) Resize the variable regions, which also remaps the fixed positions
-      if (region_lengths is not None or length_adjustments is not None
-              or terminal_extensions is not None):
-          if region_lengths is not None:
-              print(f"Applying region lengths: {region_lengths}")
-          if length_adjustments is not None:
-              print(f"Applying length adjustments: {length_adjustments}")
-          if terminal_extensions is not None:
-              print(f"Applying terminal extensions: {terminal_extensions}")
+      if region_lengths is not None:
+          print(f"Applying region lengths: {region_lengths}")
           region_mapping = calculate_variable_region_mapping(
               original_binder_len,
               binder_pos_info_relative,
-              length_adjustments,
-              terminal_extensions,
               region_lengths=region_lengths,
           )
           self._binder_len = region_mapping['new_binder_len']
@@ -886,66 +876,7 @@ def _slots_from_region_lengths(region_lengths, slot_lengths_old):
             for wanted, was in zip(region_lengths, slot_lengths_old)]
 
 
-def _slots_from_legacy_adjustments(length_adjustments, terminal_extensions,
-                                   slot_lengths_old, original_binder_len):
-    """Read slot lengths off the superseded ``length_adjustments``/``terminal_extensions``.
-
-    An extension replaces the flank outside the outermost segment rather than adding
-    to it, so it may only be used where that flank is empty. A 60-mer with a motif at
-    20-29 and ``[5, 8]`` came out at 23 residues, not 73, discarding fifty of them, so
-    that combination is refused rather than built. ``length_adjustments`` carries a
-    delta for each remaining region, in order.
-    """
-    n_ext, c_ext = (0, 0) if terminal_extensions is None else terminal_extensions
-    count = len(slot_lengths_old)
-
-    dropped = []
-    if n_ext != 0 and slot_lengths_old[0] > 0:
-        dropped.append(f"{slot_lengths_old[0]} residue(s) before the first fixed position")
-    if c_ext != 0 and count > 1 and slot_lengths_old[-1] > 0:
-        dropped.append(f"{slot_lengths_old[-1]} residue(s) after the last fixed position")
-    if dropped:
-        raise ValueError(
-            f"terminal_extensions={list(terminal_extensions)} would discard "
-            + " and ".join(dropped)
-            + f" of the {original_binder_len}-residue binder, because an extension "
-            "replaces the flank outside the outermost fixed segment. Either extend "
-            "`positions` to reach the end(s) of the binder chain, set that side's "
-            "extension to 0 to keep the flank as a designable region, or state every "
-            "region's length with `region_lengths` instead."
-        )
-
-    # An extension fills its slot outright; every other slot takes the next delta. A
-    # flank the input does not have takes neither, which is why the two keys cannot
-    # express the slot count on their own.
-    taken = []
-    slot_lengths_new = []
-    for i, was in enumerate(slot_lengths_old):
-        ext = n_ext if i == 0 else c_ext if i == count - 1 else 0
-        if ext != 0:
-            slot_lengths_new.append(int(ext))
-        elif was > 0:
-            taken.append(i)
-            slot_lengths_new.append(was)
-        else:
-            slot_lengths_new.append(0)
-
-    if length_adjustments is None:
-        return slot_lengths_new
-    if len(length_adjustments) != len(taken):
-        wanted = [(_slot_label(i, count), slot_lengths_old[i]) for i in taken]
-        raise ValueError(
-            f"length_adjustments has {len(length_adjustments)} values but there are "
-            f"{len(taken)} variable regions to adjust (excluding terminal extensions). "
-            f"Expected adjustments for: {wanted}"
-        )
-    for delta, i in zip(length_adjustments, taken):
-        slot_lengths_new[i] += int(delta)
-    return slot_lengths_new
-
-
 def calculate_variable_region_mapping(original_binder_len, fixed_positions_parsed,
-                                      length_adjustments=None, terminal_extensions=None,
                                       *, region_lengths=None):
     """
     Calculate the mapping between old and new binder positions.
@@ -955,10 +886,6 @@ def calculate_variable_region_mapping(original_binder_len, fixed_positions_parse
         fixed_positions_parsed: Parsed fixed positions from prep_pos (dict with 'pos' key)
         region_lengths: Absolute length of each variable region, N to C, one entry per
             region, with None keeping a region at its input length (e.g. [15, 40]).
-            This supersedes the two arguments below, which it cannot be combined with.
-        length_adjustments: Superseded. Per-region length deltas (e.g., [0, 3, 0])
-        terminal_extensions: Superseded. ``[N-terminal, C-terminal]`` residues that
-            replace the flank outside the outermost fixed segment (e.g., [5, 8])
 
     Returns:
         dict with:
@@ -967,23 +894,14 @@ def calculate_variable_region_mapping(original_binder_len, fixed_positions_parse
             - 'fixed_positions_old': Old indices for fixed positions (template coordinates)
             - 'variable_regions': List of tuples (start, end) for each variable region in new structure
     """
-    if length_adjustments is None and terminal_extensions is None and region_lengths is None:
-        # No adjustments, return identity mapping
+    if region_lengths is None:
+        # Nothing to resize, return identity mapping
         return {
             'new_binder_len': original_binder_len,
             'fixed_positions_new': fixed_positions_parsed['pos'],
             'fixed_positions_old': fixed_positions_parsed['pos'],
             'variable_regions': []
         }
-
-    if region_lengths is not None and (length_adjustments is not None
-                                       or terminal_extensions is not None):
-        raise ValueError(
-            "region_lengths cannot be combined with length_adjustments or "
-            "terminal_extensions: they count the variable regions differently, so a "
-            "config that sets both describes two different binders. region_lengths "
-            "states every region's length on its own."
-        )
 
     # Indices within the binder chain, so a numbering gap in the input PDB does not
     # appear here: two segments the author numbered apart are adjacent if the residues
@@ -997,12 +915,7 @@ def calculate_variable_region_mapping(original_binder_len, fixed_positions_parse
     fixed_pos = np.unique(fixed_positions_parsed['pos'])
     segments, slot_lengths_old = binder_region_slots(original_binder_len, fixed_pos)
 
-    if region_lengths is not None:
-        slot_lengths_new = _slots_from_region_lengths(region_lengths, slot_lengths_old)
-    else:
-        slot_lengths_new = _slots_from_legacy_adjustments(
-            length_adjustments, terminal_extensions, slot_lengths_old,
-            original_binder_len)
+    slot_lengths_new = _slots_from_region_lengths(region_lengths, slot_lengths_old)
 
     # A delta larger than the region it shrinks used to invert the region and return a
     # shorter binder with the motif misplaced, without raising.
@@ -1096,7 +1009,6 @@ def binder_fixed_pos_spec(positions, binder_chain):
 
 
 def resolve_binder_len(pdb_filename, target_chain, binder_chain, binder_fixed_pos=None,
-                       length_adjustments=None, terminal_extensions=None,
                        region_lengths=None):
     """The binder length a partial or redesign trajectory will build, before any model exists.
 
@@ -1120,8 +1032,7 @@ def resolve_binder_len(pdb_filename, target_chain, binder_chain, binder_fixed_po
     original_binder_len = sum(
         (pdb["idx"]["chain"] == c).sum() for c in binder_chain.split(","))
 
-    if (length_adjustments is None and terminal_extensions is None
-            and region_lengths is None):
+    if region_lengths is None:
         return int(original_binder_len)
 
     if binder_fixed_pos is None:
@@ -1132,8 +1043,7 @@ def resolve_binder_len(pdb_filename, target_chain, binder_chain, binder_fixed_po
         fixed_relative = prep_pos(binder_fixed_pos, **pdb["idx"])["pos"] - target_len
 
     mapping = calculate_variable_region_mapping(
-        original_binder_len, {"pos": fixed_relative},
-        length_adjustments, terminal_extensions, region_lengths=region_lengths)
+        original_binder_len, {"pos": fixed_relative}, region_lengths=region_lengths)
     return int(mapping["new_binder_len"])
 
 
