@@ -576,8 +576,11 @@ class AdvancedSettings:
     hard_iterations: int = 50
     greedy_iterations: int = 50
     greedy_percentage: float = 5.0
-    fix_seq: bool = False
     use_sidechains: bool = False
+    # fix_seq controls whether the sequence is held fixed during the hallucination stages.
+    fix_seq: bool = False
+    # use_wt_for_logit_init controls whether the initial logits are set to the
+    # wild-type sequence that was supplied initially.
     use_wt_for_logit_init: bool = False
     # FASTA of binder sequences to warm-start de novo trajectories from, one per
     # trajectory, round-robin. Empty leaves the stock random start in place.
