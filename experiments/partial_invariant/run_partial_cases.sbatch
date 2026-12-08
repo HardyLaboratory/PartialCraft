@@ -12,7 +12,7 @@ set -uo pipefail
 SEEDS=(7 42); POSS=("1-20,60-88" "27-88"); FIXS=(true false); TAGS=(noncontig_fixseq fixseqFalse)
 i=$SLURM_ARRAY_TASK_ID
 SEED=${SEEDS[$i]}; POS=${POSS[$i]}; FIXSEQ=${FIXS[$i]}; TAG=${TAGS[$i]}
-EXP=${BC_EXP_DIR:?set BC_EXP_DIR to the experiment working directory}; ISO=${BC_CODE_DIR:?set BC_CODE_DIR to the mod-bindcraft checkout}
+EXP=${BC_EXP_DIR:?set BC_EXP_DIR to the experiment working directory}; ISO=${BC_CODE_DIR:?set BC_CODE_DIR to the PartialCraft checkout}
 SIF=${BC_SIF:?set BC_SIF to the bindcraft-partial.sif image}
 AF2=${BC_AF2_PARAMS:?set BC_AF2_PARAMS to the AlphaFold2 parameter directory}
 d="$EXP/partcase_$TAG"; rm -rf "$d"; mkdir -p "$d/tmp"
@@ -20,8 +20,8 @@ python3 - "$d" "$POS" "$FIXSEQ" <<PY
 import json,sys,shutil
 d,pos,fixseq=sys.argv[1],sys.argv[2],sys.argv[3]=="true"
 M="${BC_PROTEINDJ_DIR:?set BC_PROTEINDJ_DIR to the proteindj checkout holding lib/}"
-s={"design_path":"designs","binder_name":"batch_part","starting_pdb":"examplebinder.pdb","chains":"B","binder_chain":"A","design_mode":"partial","target_hotspot_residues":"","lengths":[88],"number_of_final_designs":1,"positions":pos}
-a=json.load(open(f"{M}/mod-bindcraft/settings_advanced/partial/partial_design_4stage.json"))
+s={"design_path":"designs","binder_name":"batch_part","starting_pdb":"examplebinder.pdb","chains":"B","binder_chain":"A","design_mode":"partial","target_hotspot_residues":"","number_of_final_designs":1,"positions":pos}
+a=json.load(open(f"$ISO/settings_advanced/partial/partial_design_4stage.json"))
 a["enable_mpnn"]=False;a["max_trajectories"]=1;a["af_params_dir"]="/af2params";a["omit_AAs"]="";a["fix_seq"]=fixseq
 json.dump(s,open(f"{d}/settings.json","w"));json.dump(a,open(f"{d}/advanced.json","w"))
 shutil.copy(f"{M}/lib/examplebinder.pdb",f"{d}/examplebinder.pdb")

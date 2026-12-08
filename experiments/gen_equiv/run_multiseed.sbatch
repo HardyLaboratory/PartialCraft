@@ -15,7 +15,7 @@ SEED=${SEEDS[$SLURM_ARRAY_TASK_ID]}
 
 EXP=${BC_EXP_DIR:?set BC_EXP_DIR to the experiment working directory}/multiseed
 SRC=${BC_EXP_DIR:?set BC_EXP_DIR to the experiment working directory}
-ISO=${BC_CODE_DIR:?set BC_CODE_DIR to the mod-bindcraft checkout to bind-mount as /opt/BindCraft}
+ISO=${BC_CODE_DIR:?set BC_CODE_DIR to the PartialCraft checkout to bind-mount as /opt/BindCraft}
 SIF=${BC_SIF:?set BC_SIF to the bindcraft-partial.sif image}
 AF2=${BC_AF2_PARAMS:?set BC_AF2_PARAMS to the AlphaFold2 parameter directory}
 

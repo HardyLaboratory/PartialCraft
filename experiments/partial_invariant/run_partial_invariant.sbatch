@@ -9,7 +9,7 @@
 set -uo pipefail
 SEED=42
 EXP=${BC_EXP_DIR:?set BC_EXP_DIR to the experiment working directory}
-ISO=${BC_CODE_DIR:?set BC_CODE_DIR to the mod-bindcraft checkout}
+ISO=${BC_CODE_DIR:?set BC_CODE_DIR to the PartialCraft checkout}
 SIF=${BC_SIF:?set BC_SIF to the bindcraft-partial.sif image}
 AF2=${BC_AF2_PARAMS:?set BC_AF2_PARAMS to the AlphaFold2 parameter directory}
 d="$EXP/partial_inv"; rm -rf "$d"; mkdir -p "$d/tmp"
