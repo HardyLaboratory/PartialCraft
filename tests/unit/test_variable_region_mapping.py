@@ -1,9 +1,10 @@
 """The index arithmetic that decides which residues a partial design keeps.
 
 ``calculate_variable_region_mapping`` maps the fixed positions of an input binder onto
-the binder actually built when ``region_lengths`` changes its size. Nothing exercised it before: ``tests/test_run_determinism.py`` is the only other
-suite that mentions those settings, and it asserts that one seed reproduces itself, which
-a consistently wrong mapping satisfies.
+the binder actually built when ``region_lengths`` changes its size. Nothing exercised
+it before: ``tests/test_run_determinism.py`` is the only other suite that mentions
+those settings, and it asserts that one seed reproduces itself, which a consistently
+wrong mapping satisfies.
 
 It is pure arithmetic -- no GPU, no PyRosetta, no PDB -- so it is cheap to pin.
 """
