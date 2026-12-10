@@ -1,5 +1,7 @@
 # PartialCraft
 
+[Link to preprint](https://www.biorxiv.org/content/10.64898/2026.12.07.771309v1)
+
 A protein binder design tool, built from [BindCraft](https://github.com/martinpacesa/BindCraft) (Pacesa et al.) and [ColabDesign](https://github.com/sokrypton/ColabDesign).
 We built PartialCraft as we were avid users of BindCraft, and impressed by the empirical success of the tool. If you use PartialCraft, cite BindCraft too.
 PartialCraft is refactor of BindCraft which is intended to enable use of the same AF2 backpropagation -> MPNN -> Rosetta *de novo* design while introducing a class based architecture and some speed improvements and utilisation of NudgeMPNN (https://github.com/HardyLaboratory/NudgeMPNN).
