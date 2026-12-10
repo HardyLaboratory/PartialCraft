@@ -249,8 +249,12 @@ every one. See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ### Citations <a name="citations"></a>
 
-If you use this software, cite BindCraft. If you use the partial design methods this fork
+If you use this software, cite PartialCraft and BindCraft. If you use the partial design methods this fork
 adds, cite those as well; `CITATION.cff` carries both references.
+
+PartialCraft - Partial and modular design of protein binders with PartialCraft
+Benjamin Silke, Dylan Silke, Isabelle Lucet, John Silke, Simon Williams, Joshua M Hardy
+bioRxiv 2026.12.07.771309; doi: https://doi.org/10.64898/2026.12.07.771309
 
 BindCraft - Pacesa, M., Nickel, L., Schellhaas, C. et al. One-shot design of functional
 protein binders with BindCraft. Nature 646, 483-492 (2025).
