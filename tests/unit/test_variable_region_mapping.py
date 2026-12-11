@@ -21,10 +21,12 @@ pytest.importorskip("numpy")
 pytest.importorskip("colabdesign")
 
 import numpy as np
+from colabdesign.shared.prep import prep_pos
 
 from src.custom_design.colabdesign.af.prep import (
     binder_region_slots,
     calculate_variable_region_mapping,
+    fixed_segments,
 )
 
 BINDER_LEN = 60
@@ -155,3 +157,83 @@ def test_a_negative_region_length_is_refused():
         _map(BINDER_LEN, MOTIF, region_lengths=[15, -1])
 
 
+
+
+# ------------------------------------------------- ranges that touch in the input
+#
+# Two ranges of `positions` that start where the previous one ends, such as "21-30,31-40",
+# are two segments with a gap of length 0 between them. `region_lengths` can fill that
+# gap, which is how a loop is inserted into a stretch the input holds unbroken. The
+# per-range lengths prep_pos returns are what say where one range ends and the next
+# begins; a bare array of positions cannot, so it reads touching residues as one run.
+
+TOUCHING = list(range(20, 30)) + list(range(30, 40))      # "21-30,31-40" on a 60-mer
+
+
+def _touching(region_lengths=None, order=(0, 1)):
+    ranges = [list(range(20, 30)), list(range(30, 40))]
+    fixed = [i for k in order for i in ranges[k]]
+    return calculate_variable_region_mapping(
+        BINDER_LEN, {"pos": np.array(fixed), "length": np.array([10, 10])},
+        region_lengths=region_lengths)
+
+
+def test_touching_ranges_are_two_segments_with_an_empty_gap_between_them():
+    segments, slots = binder_region_slots(
+        BINDER_LEN, np.array(TOUCHING), token_lengths=[10, 10])
+    assert segments == [(20, 29), (30, 39)]
+    assert slots == [20, 0, 20]
+
+
+def test_a_bare_array_of_positions_still_reads_touching_residues_as_one_segment():
+    segments, slots = binder_region_slots(BINDER_LEN, np.array(TOUCHING))
+    assert segments == [(20, 39)]
+    assert slots == [20, 20]
+
+
+def test_a_loop_can_be_inserted_between_ranges_that_touch_in_the_input():
+    result = _touching(region_lengths=[20, 5, 20])
+
+    assert result["new_binder_len"] == BINDER_LEN + 5
+    assert list(result["fixed_positions_old"]) == TOUCHING
+    assert list(result["fixed_positions_new"]) == list(range(20, 30)) + list(range(35, 45))
+    assert result["variable_regions"] == [(0, 20), (30, 35), (45, 65)]
+
+
+def test_a_gap_left_at_null_or_zero_keeps_touching_ranges_touching():
+    for gap in (None, 0):
+        result = _touching(region_lengths=[20, gap, 20])
+        assert result["new_binder_len"] == BINDER_LEN
+        assert list(result["fixed_positions_new"]) == TOUCHING
+
+
+def test_regions_are_counted_per_range_so_a_merged_count_is_refused():
+    with pytest.raises(ValueError) as excinfo:
+        _touching(region_lengths=[20, 20])
+
+    message = str(excinfo.value)
+    assert "3 variable region" in message and "gap 1 (0 residues)" in message
+
+
+def test_ranges_written_out_of_order_are_laid_out_n_to_c():
+    result = _touching(region_lengths=[20, 5, 20], order=(1, 0))
+    assert list(result["fixed_positions_old"]) == TOUCHING
+    assert list(result["fixed_positions_new"]) == list(range(20, 30)) + list(range(35, 45))
+
+
+def test_overlapping_ranges_are_still_one_segment():
+    """"1-45,45-100": residue 45 is named twice and must be placed once."""
+    fixed = list(range(0, 45)) + list(range(44, 60))
+    assert fixed_segments(np.array(fixed), token_lengths=[45, 16]) == [(0, 59)]
+
+
+def test_a_reversed_range_adds_no_segment():
+    """prep_pos reports "45-20" as a negative length and no positions."""
+    fixed = list(range(20, 30)) + list(range(40, 50))
+    assert fixed_segments(np.array(fixed), token_lengths=[10, -24, 10]) == [(20, 29), (40, 49)]
+
+
+def test_prep_pos_ranges_that_touch_stay_separate_end_to_end():
+    idx = {"residue": np.arange(1, 61), "chain": np.array(["A"] * 60)}
+    parsed = prep_pos("A21-30,A31-40", **idx)
+    assert fixed_segments(parsed["pos"], parsed["length"]) == [(20, 29), (30, 39)]

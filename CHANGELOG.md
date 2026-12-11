@@ -16,6 +16,12 @@ pull request it arrived in.
   still work, and setting either alongside `region_lengths` is refused. A region
   shrunk past zero used to invert, returning a shorter binder with the motif
   misplaced, and is now refused on both spellings.
+- Ranges of `positions` that touch in the input, such as `"21-30,31-40"`, are separate
+  segments with a gap of length 0 between them, so `region_lengths` can insert residues
+  there. Before, they were read as one segment and an insert at that point was impossible.
+  A config that lists touching ranges *and* sets `region_lengths` now needs one more entry
+  for each such gap; the error names the regions it expects. Overlapping ranges are still
+  one segment.
 - `mask_rebuilt_region` drops the input coordinates over designable positions, so a
   rebuild is not templated on what was there.
 - Target cropping through `target_crop_pos` and `target_crop_radius`, with

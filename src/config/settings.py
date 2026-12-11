@@ -116,7 +116,8 @@ class TargetSettings:
     # How long each variable region of a partial design should be, N to C, one entry
     # per region: ints or "min-max" ranges drawn per trajectory, with null keeping a
     # region at its input length. `positions` leaves one region between each pair of
-    # fixed segments plus one at each end, so a design keeping N segments has N+1.
+    # fixed segments plus one at each end, so a design keeping N segments has N+1. Each
+    # range of `positions` is a segment, so two ranges that touch leave a region of length 0.
     region_lengths: list | None = None
     mask_rebuilt_region: bool = False  # drop input coordinates over designable binder positions
     target_crop_pos: str | None = None  # target residues to keep in the model e.g. "A25-109"

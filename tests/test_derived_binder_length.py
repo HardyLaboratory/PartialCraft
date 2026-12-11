@@ -96,8 +96,10 @@ class _Mapping:
     def __init__(self, new_binder_len=69):
         self.new_binder_len = new_binder_len
         self.kwargs = None
+        self.args = None
 
     def __call__(self, *args, **kwargs):
+        self.args = args
         self.kwargs = kwargs
         return {"new_binder_len": self.new_binder_len}
 
@@ -112,7 +114,7 @@ def _prep_globals(mapping):
     return {
         "np": np,
         "prep_pdb": lambda *a, **kw: {"idx": {"chain": chains}},
-        "prep_pos": lambda *a, **kw: {"pos": np.arange(115, 135)},
+        "prep_pos": lambda *a, **kw: {"pos": np.arange(115, 135), "length": np.array([20])},
         "calculate_variable_region_mapping": mapping,
     }
 
@@ -135,6 +137,13 @@ class TestResolveBinderLenSeesRegionLengths:
                                      region_lengths=[19, 30])
         assert got == 69, "64 is the input chain, not the binder prep builds"
         assert mapping.kwargs["region_lengths"] == [19, 30]
+
+    def test_the_length_of_each_range_reaches_the_mapping(self):
+        """Ranges that touch are separate segments only if the mapping hears where each ends."""
+        mapping = _Mapping(69)
+        self._resolve(mapping)("in.pdb", "B", "A", binder_fixed_pos="A1-20",
+                               region_lengths=[19, 30])
+        assert list(mapping.args[1]["length"]) == [20]
 
     def test_no_resize_setting_is_the_input_chain(self):
         mapping = _Mapping(69)

@@ -69,6 +69,13 @@ The JSON passed with `--settings`. Fields are the attributes of `TargetSettings`
   wrong number of entries and the error lists the regions it found, so start from that
   list.
 
+  Each comma-separated range of `positions` is its own segment, even when it starts where
+  the previous one ends. `"21-30,31-40"` is two segments with a gap of length 0 between
+  them, so `region_lengths: [20, 5, 20]` inserts a five-residue loop into what the input
+  holds as one unbroken stretch. Leave that gap at `0` or `null` to keep the segments
+  joined. Ranges that overlap, such as `"1-45,45-100"`, are one segment. A design that
+  lists touching ranges and sets `region_lengths` needs an entry for each such gap.
+
 `mask_rebuilt_region` (default `false`)
 : Drop the input coordinates over the designable binder positions, so the rebuild is not
   templated on what was there. One array feeds both AlphaFold2's template input and the
