@@ -500,7 +500,8 @@ class _af_prep:
               )
 
           # Create a modified pos_info with relative indices for variable region calculation
-          binder_pos_info_relative = {"pos": binder_fixed_indices_relative}
+          binder_pos_info_relative = {"pos": binder_fixed_indices_relative,
+                                      "length": binder_pos_info["length"]}
       else:
           binder_fixed_indices_relative = np.array([], dtype=int)
           binder_pos_info_relative = {"pos": binder_fixed_indices_relative}
@@ -821,29 +822,62 @@ def crop_target_context(pdb, target_chain, binder_chain, crop_pos=None, crop_rad
   return out, excluded_xyz, removed_ca
 
 
-def binder_region_slots(original_binder_len, fixed_pos):
+def fixed_segments(fixed_pos, token_lengths=None):
+    """Inclusive ``(start, end)`` index pairs for the fixed segments of a binder, N to C.
+
+    ``token_lengths`` is the ``length`` array ``prep_pos`` returns: how many residues each
+    comma-separated range of ``positions`` contributed to ``fixed_pos``, in order. With it,
+    every range is its own segment even when it starts where the previous one ends, so
+    ``"1-30,31-60"`` is two segments with a gap of length 0 between them, and
+    ``region_lengths`` can put residues into that gap. Ranges that overlap still collapse
+    into one segment, so ``"1-45,45-100"`` stays a single run and does not repeat residue 45.
+
+    Without it, residues that are adjacent in the chain are one segment, which is how a
+    bare array of positions has to be read.
+    """
+    fixed_pos = np.asarray(fixed_pos, dtype=int)
+    chunks = [fixed_pos]
+    if token_lengths is not None:
+        # A reversed range such as "45-20" reports a negative length and adds no positions
+        bounds = np.cumsum(np.maximum(np.asarray(token_lengths, dtype=int), 0))
+        if len(bounds) and bounds[-1] == len(fixed_pos):
+            chunks = np.split(fixed_pos, bounds[:-1])
+
+    runs = []
+    for chunk in chunks:
+        chunk = np.unique(chunk)
+        if chunk.size == 0:
+            continue
+        for run in np.split(chunk, np.where(np.diff(chunk) != 1)[0] + 1):
+            runs.append((int(run[0]), int(run[-1])))
+
+    segments = []
+    for start, end in sorted(runs):
+        if segments and start <= segments[-1][1]:
+            segments[-1] = (segments[-1][0], max(end, segments[-1][1]))
+        else:
+            segments.append((start, end))
+    return segments
+
+
+def binder_region_slots(original_binder_len, fixed_pos, token_lengths=None):
     """Split a partial design's binder chain into fixed segments and variable slots.
 
     A design that keeps N fixed segments has exactly N+1 variable slots: a flank at
     each end, plus one gap between each consecutive pair of segments. A flank the
     input chain does not have is a slot of length 0, which is what lets one key
     describe both growing a new terminus and resizing a region that already exists.
+    The same holds for a gap: two ranges that touch in the input, such as ``"1-30,31-60"``,
+    leave a gap of length 0 that ``region_lengths`` can fill. See ``fixed_segments`` for
+    how ``token_lengths`` decides what counts as a segment.
 
     Returns ``(segments, slot_lengths)``, where segments are inclusive
     ``(start, end)`` index pairs into the input chain and ``slot_lengths`` holds the
     input length of each slot, N to C.
     """
-    if len(fixed_pos) == 0:
+    segments = fixed_segments(fixed_pos, token_lengths)
+    if not segments:
         return [], [int(original_binder_len)]
-
-    segments = []
-    start = int(fixed_pos[0])
-    for i, pos in enumerate(fixed_pos):
-        last = i == len(fixed_pos) - 1
-        if last or fixed_pos[i + 1] != pos + 1:
-            segments.append((start, int(pos)))
-            if not last:
-                start = int(fixed_pos[i + 1])
 
     slot_lengths = [segments[0][0]]
     for (_, prev_end), (next_start, _) in zip(segments, segments[1:]):
@@ -883,7 +917,9 @@ def calculate_variable_region_mapping(original_binder_len, fixed_positions_parse
 
     Args:
         original_binder_len: Original length of the binder
-        fixed_positions_parsed: Parsed fixed positions from prep_pos (dict with 'pos' key)
+        fixed_positions_parsed: Parsed fixed positions from prep_pos: a dict with a 'pos' key
+            and, optionally, 'length', the residues each range of `positions` contributed.
+            With 'length', ranges that touch stay separate segments (see fixed_segments).
         region_lengths: Absolute length of each variable region, N to C, one entry per
             region, with None keeping a region at its input length (e.g. [15, 40]).
 
@@ -906,14 +942,15 @@ def calculate_variable_region_mapping(original_binder_len, fixed_positions_parse
     # Indices within the binder chain, so a numbering gap in the input PDB does not
     # appear here: two segments the author numbered apart are adjacent if the residues
     # between them were never modelled.
-    # unique, not just sorted: overlapping ranges in `positions` ("1-45,45-100") repeat a
+    # merged, not just sorted: overlapping ranges in `positions` ("1-45,45-100") repeat a
     # residue, and the repeat split the region layout at that index and emitted the old
     # residue into two new rows. The binder came out one residue longer than its input,
     # everything C-terminal of the motif shifted by one, and the distogram loss was asked
     # to place two residues at one point. resolve_binder_len repeats this arithmetic, so
     # the trajectory name agreed and the built-length guard saw nothing wrong.
-    fixed_pos = np.unique(fixed_positions_parsed['pos'])
-    segments, slot_lengths_old = binder_region_slots(original_binder_len, fixed_pos)
+    segments, slot_lengths_old = binder_region_slots(
+        original_binder_len, fixed_positions_parsed['pos'],
+        token_lengths=fixed_positions_parsed.get('length'))
 
     slot_lengths_new = _slots_from_region_lengths(region_lengths, slot_lengths_old)
 
@@ -1037,13 +1074,17 @@ def resolve_binder_len(pdb_filename, target_chain, binder_chain, binder_fixed_po
 
     if binder_fixed_pos is None:
         fixed_relative = np.array([], dtype=int)
+        range_lengths = None
     else:
         target_len = sum(
             (pdb["idx"]["chain"] == c).sum() for c in target_chain.split(","))
-        fixed_relative = prep_pos(binder_fixed_pos, **pdb["idx"])["pos"] - target_len
+        parsed = prep_pos(binder_fixed_pos, **pdb["idx"])
+        fixed_relative = parsed["pos"] - target_len
+        range_lengths = parsed["length"]
 
     mapping = calculate_variable_region_mapping(
-        original_binder_len, {"pos": fixed_relative}, region_lengths=region_lengths)
+        original_binder_len, {"pos": fixed_relative, "length": range_lengths},
+        region_lengths=region_lengths)
     return int(mapping["new_binder_len"])
 
 

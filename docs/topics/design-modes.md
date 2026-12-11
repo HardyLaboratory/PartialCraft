@@ -23,7 +23,7 @@ rather than rebuilding the whole binder.
 |---|---|
 | `binder_chain` | The chain in `starting_pdb` that is the existing binder. |
 | `positions` | Comma-separated residue ranges held fixed, in the input PDB's numbering. |
-| `region_lengths` | How long each variable region should be, N to C. One entry per region: `positions` leaves one between each pair of fixed segments plus one at each end. Entries may be ranges; `null` keeps a region as it is. |
+| `region_lengths` | How long each variable region should be, N to C. One entry per region: `positions` leaves one between each pair of fixed segments (each range is a segment, even where two ranges touch) plus one at each end. Entries may be ranges; `null` keeps a region as it is. |
 | `mask_rebuilt_region` | Drop the input coordinates over the rebuilt positions, so the design is not templated on what was there. |
 | `target_crop_pos`, `target_crop_radius` | Remove distal target residues from the model. |
 
