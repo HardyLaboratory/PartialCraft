@@ -24,7 +24,7 @@
     "weights_con_intra": 1.0,
     "weights_con_inter": 1.0,
     "intra_contact_distance": 14.0,
-    "inter_contact_distance": 20.0,
+    "inter_contact_distance": 8.0,
     "intra_contact_number": 2,
     "inter_contact_number": 2,
     "weights_helicity": -0.3,
@@ -63,5 +63,6 @@
     "start_monitoring": 600,
     "af_params_dir": "",
     "dssp_path": "",
-    "dalphaball_path": ""
+    "dalphaball_path": "",
+    "plddt_gate_fallback_margin": 0.35
 }
