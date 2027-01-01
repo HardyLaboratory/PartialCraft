@@ -36,8 +36,8 @@ sys.path.insert(0, str(Path(__file__).parent))
 # These sit below the sys.path.insert above, which has to run first for `src` to
 # resolve at all, so they cannot be moved to the top of the file.
 from src.config import DesignPaths, SettingsManager  # noqa: E402
-from src.design import BinderDesigner  # noqa: E402
 from src.utils import SystemValidator  # noqa: E402
+from src.utils.jax_compat import configure_apple_silicon_metal_env  # noqa: E402
 
 
 def parse_arguments():
@@ -161,6 +161,7 @@ def main():
     # Parsed first, so --help and --version answer on their own instead of behind the
     # banner and the provenance block below.
     args = parse_arguments()
+    configure_apple_silicon_metal_env()
 
     print("="*70)
     print("BindCraft - Protein Binder Design Pipeline (Refactored)")
@@ -262,6 +263,7 @@ def main():
         phase_timer.configure(settings.advanced.phase_timing_csv)
         phase_timer.record("process_startup", time.time() - _PROCESS_START,
                            detail="interpreter start to end of configuration")
+        from src.design import BinderDesigner
         designer = BinderDesigner(
             settings, paths, file_paths, binding_mode=settings.target.design_mode
         )

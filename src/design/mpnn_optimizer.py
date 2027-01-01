@@ -1,7 +1,6 @@
 """MPNN-based sequence optimization"""
 
-from colabdesign import clear_mem
-
+from ..utils.jax_compat import release_jax_memory
 from . import nudgempnn_bias
 
 
@@ -100,7 +99,8 @@ class MPNNOptimizer:
             Dictionary with 'seq', 'score', and 'seqid' lists
         """
         # Clear GPU memory
-        clear_mem()
+        self.mpnn_model = None
+        release_jax_memory()
 
         # Off unless nudgempnn_terms names a term. Built here only to pick the
         # sampler; the full set, esm included, is installed after prep_inputs.

@@ -149,7 +149,7 @@ def _calculate_shape_complementarity(pdb_file_path, binder_chain="B", target_cha
         ]
 
         sc_bin = None
-        for candidate in local_candidates + env_candidates + path_candidates:
+        for candidate in env_candidates + local_candidates + path_candidates:
             if candidate and os.path.isfile(candidate) and os.access(candidate, os.X_OK):
                 sc_bin = candidate
                 break

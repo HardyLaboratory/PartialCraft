@@ -20,6 +20,7 @@ from ..analysis import SequenceAnalyzer, StructureAnalyzer
 from ..scoring import FilterEngine, make_scorer
 from ..utils import DataFrameManager, FileManager, SystemValidator, phase_timer
 from ..utils.dataframe_manager import _exclusive
+from ..utils.jax_compat import ensure_jax_clip_compat, release_jax_memory
 from .mpnn_optimizer import MPNNOptimizer
 from .prediction import PredictionEngine
 from .seed_pool import SeedPool
@@ -252,6 +253,8 @@ class BinderDesigner:
 
     def _initialize_pipeline(self) -> None:
         """Initialize pipeline: create CSVs, initialize PyRosetta"""
+
+        ensure_jax_clip_compat()
 
         # First, and before pr.init below hands Rosetta their paths. The helpers are
         # exec'd rather than linked, and a failed exec is not an error Rosetta reports:
@@ -552,6 +555,7 @@ class BinderDesigner:
             })
 
         trajectory_settings = TrajectorySettings(**trajectory_settings_dict)
+        self.predictor.clear_models()
         print(f"Binding Mode - {self.binding_mode}")
         if self.binding_mode == 'partial':
             trajectory = self.trajectory_gen.generate_partial_hallucination_trajectory(
@@ -610,6 +614,13 @@ class BinderDesigner:
         phase_timer.record("trajectory", trajectory_time, self.trajectory_n, design_name)
         trajectory_time_text = self._format_time(trajectory_time)
         print(f"Trajectory took: {trajectory_time_text}\n")
+
+        # Release design model device weights before validation allocates complex + monomer
+        # models (downstream scoring only reads trajectory metadata/aux/sequence).
+        if hasattr(trajectory, "_model_params"):
+            trajectory._model_params = None
+        self.trajectory_gen.af_model = None
+        release_jax_memory()
 
         # Check if trajectory terminated early
         if trajectory.aux["log"]["terminate"] != "":
@@ -1727,7 +1738,7 @@ class BinderDesigner:
 
     def _save_starting_stats(self) -> None:
         """Score the starting input structure with AF2 and Rosetta into starting.csv."""
-        from colabdesign import clear_mem, mk_afdesign_model
+        from colabdesign import mk_afdesign_model
         from colabdesign.shared.utils import copy_dict
 
         if os.path.exists(self.starting_csv):
@@ -1775,7 +1786,7 @@ class BinderDesigner:
         print(f"  Binder chain {binder_chain}: {length} residues")
 
         # Run AF2 prediction on the starting complex (one model only)
-        clear_mem()
+        release_jax_memory()
         af_model = mk_afdesign_model(
             protocol="binder",
             debug=False,
@@ -1817,7 +1828,8 @@ class BinderDesigner:
             self.settings.target.design_path, "starting_relaxed.pdb"
         )
         af_model.save_pdb(starting_pred_pdb)
-        clear_mem()
+        del af_model
+        release_jax_memory()
 
         self.scorer.relax_structure(starting_pred_pdb, starting_relaxed_pdb)
 

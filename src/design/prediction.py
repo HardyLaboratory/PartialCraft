@@ -3,10 +3,11 @@
 import os
 import re
 
-from colabdesign import clear_mem, mk_afdesign_model
+from colabdesign import mk_afdesign_model
 from colabdesign.shared.utils import copy_dict
 
 from ..scoring import make_scorer
+from ..utils.jax_compat import release_jax_memory
 from .loss_functions import add_actifptm_metric
 
 
@@ -32,6 +33,12 @@ class PredictionEngine:
         # raised count. Holding it here keeps the override to the models it was
         # compiled for.
         self._num_recycles = advanced_settings.num_recycles_validation
+
+    def clear_models(self) -> None:
+        """Drop references to validation models and release memory."""
+        self.complex_model = None
+        self.binder_model = None
+        release_jax_memory()
 
     def compile_models(
         self,
@@ -67,7 +74,7 @@ class PredictionEngine:
             if num_recycles is None else num_recycles
         )
 
-        clear_mem()
+        self.clear_models()
 
         # Compile complex prediction model
         self.complex_model = mk_afdesign_model(
