@@ -37,7 +37,11 @@ sys.path.insert(0, str(Path(__file__).parent))
 # resolve at all, so they cannot be moved to the top of the file.
 from src.config import DesignPaths, SettingsManager  # noqa: E402
 from src.utils import SystemValidator  # noqa: E402
-from src.utils.jax_compat import configure_apple_silicon_metal_env  # noqa: E402
+from src.utils.ariax_accel import (  # noqa: E402
+    activate_ariax_formers,
+    cache_namespace_subdir,
+    prepare_pre_jax,
+)
 
 
 def parse_arguments():
@@ -79,6 +83,12 @@ def parse_arguments():
     )
 
     parser.add_argument(
+        '--no-ariax-formers',
+        action='store_true',
+        help='Disable optional ariax-formers acceleration (also honored via AFM_DISABLE=1).'
+    )
+
+    parser.add_argument(
         '--version',
         action='version',
         version='BindCraft 2.0.0 (Refactored)'
@@ -99,7 +109,7 @@ def validate_files(settings_path: str, filters_path: str, advanced_path: str) ->
             sys.exit(1)
 
 
-def configure_compilation_cache(advanced) -> None:
+def configure_compilation_cache(advanced, *, cache_subdir: str | None = None) -> None:
     """Enable JAX's persistent on-disk compilation cache if requested (default OFF).
 
     Parity-safe throughput optimization: the AF2 XLA executable is compiled once and then
@@ -143,6 +153,10 @@ def configure_compilation_cache(advanced) -> None:
         print("WARNING: no writable directory found for the JAX compilation cache "
               f"(tried: {candidates}); continuing without it.")
         return
+    if cache_subdir:
+        sub_dir = os.path.join(cache_dir, cache_subdir)
+        if _writable(sub_dir):
+            cache_dir = sub_dir
     try:
         import jax
         jax.config.update("jax_compilation_cache_dir", cache_dir)
@@ -161,7 +175,7 @@ def main():
     # Parsed first, so --help and --version answer on their own instead of behind the
     # banner and the provenance block below.
     args = parse_arguments()
-    configure_apple_silicon_metal_env()
+    prepare_pre_jax(disabled=args.no_ariax_formers)
 
     print("="*70)
     print("BindCraft - Protein Binder Design Pipeline (Refactored)")
@@ -194,6 +208,8 @@ def main():
         print("\nError: No JAX-compatible GPU found!")
         print("BindCraft requires a GPU with JAX support.")
         sys.exit(1)
+
+    activate_ariax_formers(disabled=args.no_ariax_formers)
 
     print()
 
@@ -234,7 +250,10 @@ def main():
 
     # Enable JAX persistent compilation cache if requested (parity-safe throughput win).
     # Must happen before any model is built/compiled (i.e. before designer.run()).
-    configure_compilation_cache(settings.advanced)
+    configure_compilation_cache(
+        settings.advanced,
+        cache_subdir=cache_namespace_subdir(disabled=args.no_ariax_formers),
+    )
 
     # Create output directories
     print(f"✓ Output directory: {settings.target.design_path}")

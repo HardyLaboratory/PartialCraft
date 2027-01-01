@@ -5,6 +5,12 @@ Refactored class-based architecture for maintainability
 
 __version__ = "2.0.0"
 
+# Declare explicit ownership of ColabDesign patching for ariax-formers' optional
+# .pth autoloader so PartialCraft's --no-ariax-formers / AFM_DISABLE lifecycle
+# cannot be bypassed or double-patched when ariax-formers is installed.
+__ariax_formers_explicit_api__ = 1
+__ariax_formers_explicit_api_targets__ = ("colabdesign",)
+
 # Names are resolved on first attribute access rather than at import time. Importing
 # `src.design`, or `RosettaScorer` from `src.scoring`, pulls in PyRosetta, which is
 # licensed and not on PyPI, so importing them here made `from src.config import
