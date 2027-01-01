@@ -63,8 +63,15 @@ class SystemValidator:
             functions_dir = os.path.dirname(advanced_settings.dssp_path or "") or \
                 os.path.join(os.path.dirname(os.path.dirname(
                     os.path.dirname(os.path.abspath(__file__)))), "functions")
-            for binary in ("sc", "FASPR"):
-                checks.append((binary, os.path.join(functions_dir, binary),
+            for binary, env_vars in (
+                ("sc", ("SC_RS_BIN", "SC_BIN")),
+                ("FASPR", ("FASPR_BIN",)),
+            ):
+                override = next(
+                    (os.environ.get(var) for var in env_vars if os.environ.get(var)),
+                    None,
+                )
+                checks.append((binary, override or os.path.join(functions_dir, binary),
                                "the PyRosetta-free scoring binaries"))
 
         for name, path, setting in checks:
@@ -125,12 +132,15 @@ class SystemValidator:
         import jax
 
         devices = jax.devices()
-        has_gpu = any(device.platform == 'gpu' for device in devices)
+        has_accel = any(
+            str(getattr(device, "platform", "")).lower() in {"gpu", "cuda", "tpu", "metal"}
+            for device in devices
+        )
 
-        if not has_gpu:
+        if not has_accel:
             print("No GPU device found, terminating.")
             return False
-        print("Available GPUs:")
+        print("Available accelerators:")
         for i, device in enumerate(devices):
             print(f"{device.device_kind}{i + 1}: {device.platform}")
         return True

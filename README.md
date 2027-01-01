@@ -39,7 +39,7 @@ for how that works and how to choose a target.** We also use [nudgeMPNN](https:/
 
 You can also install it through [ProteinDJ](https://github.com/HardyLaboratory/proteindj).
 
-PartialCraft needs an NVIDIA GPU. It defaults to PyRosetta for interface scoring (free for academic use, licensed for commercial use), but can also use a free alternative based on [FreeBindCraft](https://github.com/cytokineking/FreeBindCraft) with the `--no-pyrosetta` flag. 32 GB of GPU memory is comfortable; a large target and a long binder can exceed a smaller card.
+PartialCraft runs on NVIDIA CUDA GPUs, Apple Silicon Macs (via Metal/`metaljax` with `--no-pyrosetta`), and Google Cloud TPUs. It defaults to PyRosetta for interface scoring (free for academic use, licensed for commercial use), but can also use a free alternative based on [FreeBindCraft](https://github.com/cytokineking/FreeBindCraft) with the `--no-pyrosetta` flag. 32 GB of GPU/unified memory is comfortable; a large target and a long binder can exceed a smaller card.
 
 ```bash
 git clone https://github.com/HardyLaboratory/PartialCraft [install_folder]
@@ -61,6 +61,16 @@ A CPU-only device list means the CUDA build does not match the driver, and every
 would run on CPU, which is not viable. The
 [installation guide](docs/intro/install.md) covers running from the ProteinDJ Apptainer
 image instead.
+
+### Optional acceleration (`ariax-formers`)
+
+If [`ariax-formers`](https://github.com/cytokineking/ariax-formers) (`>=1.1.1`) is installed in the active environment, `bindcraft_refactored.py` automatically accelerates AlphaFold2 design and validation across NVIDIA CUDA, Apple Silicon Metal, and Google Cloud TPU:
+
+```bash
+pip install "ariax-formers>=1.1.1"
+```
+
+Pass `--no-ariax-formers` (or set `AFM_DISABLE=1`) to run stock ColabDesign without acceleration. `ariax-formers` is strictly optional and separately licensed (`LicenseRef-AriaxBio-SAL-1.2`: free for academic, non-commercial, and internal R&D use).
 
 ## Running a design <a name="run"></a>
 

@@ -8,7 +8,7 @@ import time
 
 import matplotlib.pyplot as plt
 import numpy as np
-from colabdesign import clear_mem, mk_afdesign_model
+from colabdesign import mk_afdesign_model
 from colabdesign.af.alphafold.common import residue_constants
 from colabdesign.shared.prep import prep_pos
 
@@ -24,6 +24,7 @@ from src.custom_design.colabdesign.af.prep import binder_fixed_pos_spec
 from ..analysis import StructureAnalyzer
 from ..utils import phase_timer
 from ..utils.dataframe_manager import DataFrameManager
+from ..utils.jax_compat import release_jax_memory
 from .loss_functions import (
     add_actifptm_loss,
     add_anti_hotspot_centroid_loss,
@@ -381,7 +382,8 @@ class TrajectoryGenerator:
         model_pdb_path = os.path.join(self.design_paths["Trajectory"], f"{design_name}.pdb")
 
         # Clear GPU memory
-        clear_mem()
+        self.af_model = None
+        release_jax_memory()
 
         # Initialize model
         _build_start = time.time()
@@ -531,7 +533,8 @@ class TrajectoryGenerator:
 
         model_pdb_path = os.path.join(self.design_paths["Trajectory"], f"{design_name}.pdb")
         # Clear GPU memory
-        clear_mem()
+        self.af_model = None
+        release_jax_memory()
 
         _build_start = time.time()
         self.af_model = mk_partial_binder_af_model(
@@ -756,7 +759,8 @@ class TrajectoryGenerator:
         """
         model_pdb_path = os.path.join(self.design_paths["Trajectory"], f"{design_name}.pdb")
         # Clear GPU memory
-        clear_mem()
+        self.af_model = None
+        release_jax_memory()
 
         _build_start = time.time()
         self.af_model = mk_partial_binder_af_model(
